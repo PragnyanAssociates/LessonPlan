@@ -3,9 +3,9 @@
  *  ---------------------------------------------------------------------------------------------
  *  The public landing page — the first thing somebody sees. No sign-in, no database, no API.
  *
- *  CHANGED from the first version: the two buttons now really navigate to /signin and /signup
- *  instead of popping an alert, and the icons come from components/Ui.jsx so every screen
- *  shares one set.
+ *  A signed-in visitor is sent on to their dashboard (section 7) — the sales page is for
+ *  visitors only. The buttons really navigate, and the icons come from components/Ui.jsx so
+ *  every screen shares one set.
  *
  *  Sections:
  *    1. Data .......... the words shown in the cards, kept together so they are easy to edit
@@ -17,10 +17,13 @@
  *    7. Welcome ....... puts the five pieces together
  * ============================================================================================= */
 
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   Brand,
   Button,
+  FullPageLoader,
   IconArrow,
   IconBooks,
   IconCap,
@@ -232,8 +235,19 @@ function Footer() {
 
 export default function Welcome() {
   const navigate = useNavigate();
+  const { user, loading, homeFor } = useAuth();
   const goSignIn = () => navigate('/signin');
   const goSignUp = () => navigate('/signup');
+
+  /* Somebody already signed in has no use for the sales page — send them to their dashboard.
+     This is also the safety net for any stray link: App.js sends unknown paths to "/", and
+     from here a signed-in person carries on to their own screen instead of seeing
+     "Get started" again. */
+  useEffect(() => {
+    if (!loading && user) navigate(homeFor(user), { replace: true });
+  }, [loading, user, homeFor, navigate]);
+
+  if (loading || user) return <FullPageLoader label="Opening Lesson Plan…" />;
 
   return (
     <div className="page-bg min-h-screen font-sans">

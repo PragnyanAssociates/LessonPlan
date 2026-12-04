@@ -362,7 +362,9 @@ export function SignUp() {
         phoneTicket,
       });
       adoptSession(data.token, data.user);
-      navigate('/home', { replace: true });
+      /* homeFor() decides where a signed-in person starts. Never hard-code a path here —
+         if that path is ever renamed or removed, a brand new account lands on a dead route. */
+      navigate(homeFor(data.user), { replace: true });
     } catch (err) {
       setError(parseError(err, 'Could not create your account.'));
     } finally {
