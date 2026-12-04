@@ -1,27 +1,32 @@
 /* =============================================================================================
  *  src/api/client.js
- *  One axios instance for the whole app, plus one function that turns any failure into a
- *  sentence a person can read.
+ *  ---------------------------------------------------------------------------------------------
+ *  Every call to the backend goes through here. Built on the browser's own `fetch`, so there
+ *  is NO package to install and nothing for webpack to get wrong.
  *
- *  Screens call api.get / api.post and never think about the token or the base URL.
+ *  It is used exactly like axios, on purpose:
+ *
+ *      const { data } = await api.get('/api/auth/me');
+ *      const { data } = await api.post('/api/auth/login', { identifier, password });
+ *
+ *  Sections:
+ *    1. The session token
+ *    2. request() ..... adds the token, handles 401, turns a bad status into a thrown error
+ *    3. api ........... get / post / patch / delete
+ *    4. parseError .... turns any failure into a sentence a person can read
  * ============================================================================================= */
 
-import axios from 'axios';
 import { API_BASE_URL, APP_ORIGIN, TOKEN_KEY } from './apiConfig';
 
-export const api = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: 25000,
-  headers: { 'Content-Type': 'application/json' },
-});
-
-/* ----- The session token -------------------------------------------------------------------- */
+/* =============================================================================================
+ *  1. THE SESSION TOKEN
+ * ============================================================================================= */
 
 export function getToken() {
   try {
     return localStorage.getItem(TOKEN_KEY);
   } catch {
-    return null;   // private browsing
+    return null; // private browsing
   }
 }
 
@@ -36,34 +41,92 @@ export function setToken(token) {
 
 export const clearToken = () => setToken(null);
 
-/* Attach the token to every request automatically. */
-api.interceptors.request.use((config) => {
+/* =============================================================================================
+ *  2. REQUEST
+ * ============================================================================================= */
+
+/** Turns { page: 2, q: 'abc' } into "?page=2&q=abc", skipping empty values. */
+function queryString(params) {
+  if (!params) return '';
+  const usable = Object.entries(params).filter(
+    ([, v]) => v !== undefined && v !== null && v !== ''
+  );
+  if (!usable.length) return '';
+  return `?${new URLSearchParams(usable.map(([k, v]) => [k, String(v)]))}`;
+}
+
+async function request(method, path, { body, params, signal } = {}) {
+  const url = API_BASE_URL + path + queryString(params);
   const token = getToken();
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
 
-/* 401 means the token is missing or stale, so drop it and go back to sign in.
- * 403 is left alone on purpose — that is "your role cannot do this", not "sign in again". */
-api.interceptors.response.use(
-  (res) => res,
-  (error) => {
-    if (error?.response?.status === 401) {
-      clearToken();
-      const path = window.location.pathname;
-      if (!['/', '/signin', '/signup'].includes(path)) window.location.replace('/signin');
-    }
-    return Promise.reject(error);
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+  } catch (networkError) {
+    /* fetch only rejects when the request never reached the server at all. */
+    const err = new Error('Network Error');
+    err.code = 'ERR_NETWORK';
+    err.cause = networkError;
+    throw err;
   }
-);
 
-/* ----- Errors the user can actually read ----------------------------------------------------- */
+  /* Read the body. A 204, or anything that is not JSON, simply gives us null. */
+  let data = null;
+  const text = await res.text();
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+
+  if (res.ok) return { data, status: res.status };
+
+  /* Shaped like an axios error so parseError below reads the same either way. */
+  const err = new Error(data?.message || `Request failed with status ${res.status}`);
+  err.response = { status: res.status, data };
+
+  /* 401 means the token is missing or stale: drop it and go back to sign in.
+   * 403 is left alone on purpose — that is "your role cannot do this", not "sign in again". */
+  if (res.status === 401) {
+    clearToken();
+    const here = window.location.pathname;
+    if (!['/', '/signin', '/signup'].includes(here)) window.location.replace('/signin');
+  }
+
+  throw err;
+}
+
+/* =============================================================================================
+ *  3. API
+ * ============================================================================================= */
+
+export const api = {
+  get: (path, options) => request('GET', path, options),
+  post: (path, body, options) => request('POST', path, { ...options, body }),
+  patch: (path, body, options) => request('PATCH', path, { ...options, body }),
+  put: (path, body, options) => request('PUT', path, { ...options, body }),
+  delete: (path, options) => request('DELETE', path, options),
+};
+
+/* =============================================================================================
+ *  4. ERRORS THE USER CAN ACTUALLY READ
+ * ============================================================================================= */
 
 export function parseError(error, fallback = 'Something went wrong. Please try again.') {
   if (!error) return fallback;
 
   /* The browser could not reach the backend at all. This is the message you will see most
-   * often while setting things up, so it says exactly what to check. */
+   * while setting things up, so it says exactly what to check. */
   if (error.code === 'ERR_NETWORK' || error.message === 'Network Error') {
     return (
       `Cannot reach the server at ${API_BASE_URL}. ` +
@@ -71,7 +134,6 @@ export function parseError(error, fallback = 'Something went wrong. Please try a
       `includes ${APP_ORIGIN}.`
     );
   }
-  if (error.code === 'ECONNABORTED') return 'The server took too long to answer. Please try again.';
 
   const data = error.response?.data;
   if (typeof data === 'string' && data.trim()) return data;

@@ -15,7 +15,7 @@
  * ============================================================================================= */
 
 /** Your backend once it is hosted. Replace this when you deploy the backend. */
-const HOSTED_API_URL = 'lessonplan-production-a838d5b5.up.railway.app';
+const HOSTED_API_URL = 'https://lessonplan-production-a838d5b5.up.railway.app';
 
 /** Your backend when you run `npm start` inside the backend folder. */
 const LOCAL_API_URL = 'http://localhost:5000';
@@ -24,9 +24,15 @@ const isLocalhost =
   typeof window !== 'undefined' &&
   /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(window.location.hostname);
 
-export const API_BASE_URL = (
-  process.env.REACT_APP_API_URL || (isLocalhost ? LOCAL_API_URL : HOSTED_API_URL)
-).replace(/\/+$/, '');
+/* Pick the backend, drop any trailing slash, and put https:// on the front if it was left
+ * off. Without a scheme the browser reads the address as a folder on your own site, so every
+ * request would quietly go to the wrong place — and only once you deploy, which is the worst
+ * time to find out. */
+const chosen = (process.env.REACT_APP_API_URL || (isLocalhost ? LOCAL_API_URL : HOSTED_API_URL))
+  .trim()
+  .replace(/\/+$/, '');
+
+export const API_BASE_URL = /^https?:\/\//i.test(chosen) ? chosen : `https://${chosen}`;
 
 /** Where this app is being served from. Used in the "cannot reach the server" message. */
 export const APP_ORIGIN = typeof window !== 'undefined' ? window.location.origin : '';

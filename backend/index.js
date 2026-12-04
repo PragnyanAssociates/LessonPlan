@@ -94,14 +94,32 @@ function buildDbConfig() {
   };
 
   if (process.env.DATABASE_URL) {
-    const url = new URL(process.env.DATABASE_URL);
+    let url;
+    try {
+      url = new URL(process.env.DATABASE_URL);
+    } catch {
+      /* A password containing # / ? or a space makes the whole string unreadable. Say so,
+       * instead of dying with "Invalid URL" and leaving you guessing. */
+      console.error('[db]   DATABASE_URL could not be read.');
+      console.error('[db]   This is almost always a special character in the password.');
+      console.error('[db]   Either percent-encode it:   #  ->  %23     /  ->  %2F');
+      console.error('[db]                               ?  ->  %3F   space ->  %20');
+      console.error('[db]   or delete DATABASE_URL and use these four lines in .env instead:');
+      console.error('[db]       DB_HOST=interchange.proxy.rlwy.net');
+      console.error('[db]       DB_PORT=30293');
+      console.error('[db]       DB_USER=root');
+      console.error('[db]       DB_PASSWORD=your-password-exactly-as-it-is');
+      console.error('[db]       DB_NAME=railway');
+      process.exit(1);
+    }
+
     return {
       ...base,
       host: url.hostname,
       port: Number(url.port || 3306),
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
-      database: url.pathname.replace(/^\//, ''),
+      database: url.pathname.replace(/^\//, '') || 'railway',
     };
   }
 
@@ -642,7 +660,7 @@ app.use((err, _req, res, _next) => {
   });
 });
 
-/* ----- Boot ---------------------------------------------------------------------------------- */
+/* ----- Boot --------------------------------------------------------------------------------- */
 
 (async () => {
   try {
