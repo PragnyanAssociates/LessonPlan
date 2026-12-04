@@ -287,13 +287,19 @@ export function Toggle({ checked, onChange, label, disabled }) {
   );
 }
 
-export function Checkbox({ checked, onChange, label, disabled, className }) {
+/* `...rest` lands on the real <input>, so aria-label, name, data-* and the rest reach the thing
+ * a screen reader and a test actually look at. The visible box is a <span>, so without this
+ * there would be nothing on the input to name it. */
+export function Checkbox({ checked, onChange, label, disabled, className, ...rest }) {
   return (
     <label className={cx('inline-flex select-none items-center gap-2 text-sm', disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer', className)}>
-      <span className={cx('grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[6px] border transition', checked ? 'border-brand-500 bg-brand-500' : 'border-slate-300 bg-white')}>
+      {/* The real input comes FIRST in the DOM so the box after it can use Tailwind's `peer`
+          to show a focus ring. The input is visually hidden, so without this a keyboard user
+          tabbing through a grid of these has no idea which one they are on. */}
+      <input type="checkbox" className="peer sr-only" checked={!!checked} disabled={disabled} onChange={(e) => onChange?.(e.target.checked)} {...rest} />
+      <span className={cx('grid h-[18px] w-[18px] shrink-0 place-items-center rounded-[6px] border transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand-400 peer-focus-visible:ring-offset-2', checked ? 'border-brand-500 bg-brand-500' : 'border-slate-300 bg-white')}>
         {checked && <IconCheck className="h-3 w-3 text-white" />}
       </span>
-      <input type="checkbox" className="sr-only" checked={!!checked} disabled={disabled} onChange={(e) => onChange?.(e.target.checked)} />
       {label && <span className="text-slate-700">{label}</span>}
     </label>
   );

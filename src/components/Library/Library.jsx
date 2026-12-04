@@ -447,7 +447,7 @@ export function BookForm({ open, onClose, book, meta, scope, onSaved, toast }) {
  *  4. BOOK CARD
  * ============================================================================================= */
 
-function BookCard({ book, canWrite, onEdit, onDelete }) {
+function BookCard({ book, canEdit, canDelete, onEdit, onDelete }) {
   const general = book.book_type === 'general';
   const link = book.external_url || book.file_url;
 
@@ -494,8 +494,8 @@ function BookCard({ book, canWrite, onEdit, onDelete }) {
               <IconExternal className="h-3.5 w-3.5" /> Open
             </a>
           )}
-          {canWrite && <IconButton icon={IconPencil} label="Edit" onClick={() => onEdit(book)} />}
-          {canWrite && <IconButton icon={IconTrash} label="Delete" variant="dangerSoft" onClick={() => onDelete(book)} />}
+          {canEdit && <IconButton icon={IconPencil} label="Edit" onClick={() => onEdit(book)} />}
+          {canDelete && <IconButton icon={IconTrash} label="Delete" variant="dangerSoft" onClick={() => onDelete(book)} />}
         </div>
       </div>
     </article>
@@ -526,7 +526,12 @@ export default function Library() {
   const [removing, setRemoving] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  /* Three separate answers from the server, not one. A role may be allowed to add a book but
+     not delete one, so a single flag would either hide a button they should have or show one
+     that comes back refused. */
   const canWrite = !!meta?.canWrite;
+  const canEdit = !!meta?.canEdit;
+  const canDelete = !!meta?.canDelete;
 
   const loadMeta = useCallback(async () => {
     try {
@@ -749,7 +754,8 @@ export default function Library() {
                 <BookCard
                   key={b.id}
                   book={b}
-                  canWrite={canWrite}
+                  canEdit={canEdit}
+                  canDelete={canDelete}
                   onEdit={(book) => { setEditing(book); setFormOpen(true); }}
                   onDelete={setRemoving}
                 />

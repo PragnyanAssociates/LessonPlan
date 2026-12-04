@@ -21,7 +21,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
-  Badge, Brand, IconBooks, IconCap, IconChevronDown, IconGrid, IconLogOut, IconMenu,
+  Badge, Brand, IconBooks, IconCap, IconChevronDown, IconGrid, IconLogOut, IconMenu, IconShield,
   IconSettings, IconUsers, IconX, cx, initials,
 } from './Ui';
 
@@ -30,20 +30,37 @@ import {
  *  Nothing a person cannot open is ever shown.
  * ============================================================================================= */
 
-export function buildNav({ user, isStaff, isGroupUser }) {
+export function buildNav({ user, isStaff, isGroupUser, can }) {
   if (!user) return [];
 
-  const items = [
-    { to: '/dashboard', label: 'Dashboard', icon: IconGrid },
-    { to: '/library', label: 'Library', icon: IconBooks },
-  ];
+  /* can() comes from AuthContext and answers "does this person's role allow it?". For an
+     individual customer it always says yes — they hold no role, so their menu is decided by
+     what they have paid for, exactly as it was before roles existed. */
+  const allow = typeof can === 'function' ? can : () => true;
+
+  const items = [{ to: '/dashboard', label: 'Dashboard', icon: IconGrid }];
+
+  if (allow('library')) items.push({ to: '/library', label: 'Library', icon: IconBooks });
+
+  /* Users & roles. Same screen both sides of the wall, named for the side you are on:
+     your company manages staff, a group manages the people in its school. */
+  if (allow('team')) {
+    items.push({
+      to: '/team',
+      label: isGroupUser ? 'Members & roles' : 'Users & roles',
+      icon: IconShield,
+    });
+  }
 
   /* A group account gets its own area. Company staff never do — groups belong to customers. */
-  if (isGroupUser) items.push({ to: '/group', label: 'My group', icon: IconUsers });
+  if (isGroupUser && allow('settings')) items.push({ to: '/group', label: 'My group', icon: IconUsers });
 
-  /* Only a paying customer has a plan to look at. */
-  if (!isStaff) items.push({ to: '/plans', label: 'Plan & billing', icon: IconCap });
+  /* Only a paying customer has a plan to look at, and in a group only if their role allows it. */
+  if (!isStaff && (!isGroupUser || allow('billing'))) {
+    items.push({ to: '/plans', label: 'Plan & billing', icon: IconCap });
+  }
 
+  /* Always last, and never gated — everybody can change their own password. */
   items.push({ to: '/account', label: 'My account', icon: IconSettings });
   return items;
 }
@@ -115,7 +132,9 @@ export default function Shell({ title, subtitle, actions, children }) {
     navigate('/signin', { replace: true });
   }
 
-  const roleLabel = ROLE_LABEL[auth.user?.role] || auth.user?.role;
+  /* The job they hold ("Content editor") is more use to them than the account type ("Team"),
+     so show that when they have one and fall back to the type when they do not. */
+  const roleLabel = auth.roleName || ROLE_LABEL[auth.user?.role] || auth.user?.role;
 
   const sidebar = (
     <>

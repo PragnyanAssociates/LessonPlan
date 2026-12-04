@@ -15,7 +15,16 @@
  *      availableScopes  ['universal'] or ['universal','group'] — drives the Library tabs
  *      canWriteLibrary  whether this person may add books
  *
- *  Nothing else in the app calls /api/auth/me.
+ *  It also asks /api/auth/my-permissions, which answers what this person's ROLE allows:
+ *
+ *      can('library', 'add')      may they add a book?
+ *      can('team')                may they see Users & roles?   (view is the default action)
+ *
+ *  Use can() to hide a screen or a button. It is a convenience for the person looking at the
+ *  app, NOT the security. Every one of those routes checks the same permission on the server,
+ *  because anything decided in a browser can be undone in a browser.
+ *
+ *  Nothing else in the app calls /api/auth/me or /api/auth/my-permissions.
  * ============================================================================================= */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
@@ -30,6 +39,11 @@ const BLANK = {
   group: null,
   availableScopes: ['universal'],
   canWriteLibrary: false,
+  /* From /api/auth/my-permissions. scope is null for an individual customer — they hold no
+     role, because there is nothing to grant them: their screens follow their plan instead. */
+  permissionScope: null,
+  permissions: {},
+  roleName: null,
 };
 
 export function AuthProvider({ children }) {
@@ -46,7 +60,13 @@ export function AuthProvider({ children }) {
       return null;
     }
     try {
-      const { data } = await api.get('/api/auth/me');
+      /* Both at once. Run one after the other and every page load waits for two round trips
+         instead of one, which is the difference between a snappy refresh and a visible pause. */
+      const [me, perms] = await Promise.all([
+        api.get('/api/auth/me'),
+        api.get('/api/auth/my-permissions'),
+      ]);
+      const data = me.data;
       setState({
         user: data.user,
         subscription: data.subscription || null,
@@ -54,6 +74,9 @@ export function AuthProvider({ children }) {
         group: data.group || null,
         availableScopes: data.availableScopes || ['universal'],
         canWriteLibrary: !!data.canWriteLibrary,
+        permissionScope: perms.data?.scope || null,
+        permissions: perms.data?.permissions || {},
+        roleName: perms.data?.role_name || null,
       });
       return data.user;
     } catch {
@@ -92,6 +115,26 @@ export function AuthProvider({ children }) {
   /** Where an account belongs after signing in. Everybody starts on the dashboard. */
   const homeFor = useCallback(() => '/dashboard', []);
 
+  /**
+   * May this person do `action` in `module`?
+   *
+   *     can('library')            -> may they open the Library
+   *     can('library', 'add')     -> may they add a book
+   *
+   * An individual customer holds no role, so there is nothing to check and can() says yes —
+   * what they may actually reach is decided by their plan, in the same way it was before roles
+   * existed. Saying no here would hide the Library from the very people who paid for it.
+   */
+  const { permissionScope, permissions } = state;
+  const can = useCallback(
+    (moduleCode, action = 'view') => {
+      if (!state.user) return false;
+      if (!permissionScope) return true;
+      return !!permissions?.[moduleCode]?.[action];
+    },
+    [state.user, permissionScope, permissions]
+  );
+
   const value = useMemo(() => ({
     ...state,
     loading,
@@ -103,12 +146,13 @@ export function AuthProvider({ children }) {
     isIndividual: role === 'individual',
     /** True once a plan has been paid for. Drives the "choose a plan" prompts. */
     hasActivePlan: state.subscription?.status === 'active',
+    can,
     signIn,
     signOut,
     adoptSession,
     refresh,
     homeFor,
-  }), [state, loading, role, isStaff, isGroupUser, signIn, signOut, adoptSession, refresh, homeFor]);
+  }), [state, loading, role, isStaff, isGroupUser, can, signIn, signOut, adoptSession, refresh, homeFor]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

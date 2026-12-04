@@ -11,6 +11,7 @@
  *                /plans       Plans        plan, syllabuses and payment
  *                /group       Group        group accounts only
  *                /account     Account      your details and your password
+ *                /team        Team         users, roles and what each role may do
  *
  *  <Protected> is at the bottom: it waits for the session check to finish, then either shows
  *  the screen or sends you to /signin.
@@ -25,6 +26,7 @@ import { SignIn, SignUp } from './Screens/Auth';
 import Dashboard from './Screens/Dashboard';
 import Plans from './Screens/Plans';
 import Account from './Screens/Account';
+import Team from './Screens/Team';
 
 import Library from './components/Library/Library';
 import Group from './components/Group/Group';
@@ -41,8 +43,9 @@ export default function App() {
 
           {/* ----- Signed in ----- */}
           <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
-          <Route path="/library" element={<Protected><Library /></Protected>} />
+          <Route path="/library" element={<Protected module="library"><Library /></Protected>} />
           <Route path="/account" element={<Protected><Account /></Protected>} />
+          <Route path="/team" element={<Protected module="team"><Team /></Protected>} />
 
           {/* Only a paying customer has a plan to manage — staff are sent back. */}
           <Route path="/plans" element={<Protected customerOnly><Plans /></Protected>} />
@@ -65,13 +68,19 @@ export default function App() {
  *  split second every time they refresh.
  * ============================================================================================= */
 
-function Protected({ children, groupOnly, customerOnly }) {
-  const { user, loading, isGroupUser, isStaff } = useAuth();
+function Protected({ children, groupOnly, customerOnly, module: moduleCode }) {
+  const { user, loading, isGroupUser, isStaff, can } = useAuth();
 
   if (loading) return <FullPageLoader label="Opening Lesson Plan…" />;
   if (!user) return <Navigate to="/signin" replace />;
   if (groupOnly && !isGroupUser) return <Navigate to="/dashboard" replace />;
   if (customerOnly && isStaff) return <Navigate to="/dashboard" replace />;
+
+  /* The menu already hides what a role may not open, but a typed address or an old bookmark
+     goes straight past the menu. Sending them to the dashboard beats an error screen for
+     something they were never meant to see in the first place. The backend refuses it too —
+     this only decides what the person looks at, never what they are allowed to do. */
+  if (moduleCode && !can(moduleCode)) return <Navigate to="/dashboard" replace />;
 
   return children;
 }

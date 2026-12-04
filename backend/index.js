@@ -687,7 +687,10 @@ app.get(
       syllabuses,
       group,
       availableScopes: availableScopes(req.user),
-      canWriteLibrary: canWriteLibrary(req.user),
+      /* The EFFECTIVE answer, not just "has a shelf". Both halves have to agree: a shelf of
+         their own, and a role that allows adding to it. Reporting only the first half would
+         tell a plain member they can write, and the Library would then refuse them. */
+      canWriteLibrary: canWriteLibrary(req.user) && !!(await permissionsOf(req.user)).permissions.library?.add,
     });
   })
 );
@@ -900,9 +903,20 @@ function assertOwnRow(user, row) {
   throw forbid('Your account cannot change Library content.');
 }
 
-/** Who may add and change books. Your team, and a group owner inside their own group. */
+/**
+ * Who could add or change books AT ALL — before their role is consulted.
+ *
+ * This answers "does this person have a shelf of their own to write to?", nothing more. Your
+ * team write to the universal shelf; anybody inside a group writes to that group's shelf.
+ * Whether they actually may is the permission tick, checked straight after this by
+ * requirePermission('library', ...) — and the default Member role has view only, so an
+ * ordinary member still cannot write until their group owner ticks the box.
+ *
+ * Keeping group members out here instead would make the permissions screen lie: the group
+ * owner could tick "Library: Add" for a role and nothing would happen.
+ */
 function canWriteLibrary(user) {
-  return isStaff(user) || user?.role === 'group_owner';
+  return isStaff(user) || isGroupUser(user);
 }
 
 /**
@@ -1317,14 +1331,28 @@ app.get(
         ? syllabuses
         : syllabuses.filter((s) => access.ids.includes(Number(s.id)));
 
+    /* What this person's ROLE allows in the Library. An individual customer holds no role, so
+       permissionsOf() hands back an empty map and every flag below falls to false — which is
+       right: they were never able to add books, role or no role. */
+    const { permissions: myRights } = await permissionsOf(req.user);
+    const libraryRights = myRights.library || {};
+
     res.json({
       scope: where.scope,
       availableScopes: availableScopes(req.user),
       defaultScope: DEFAULT_SCOPE,
-      /* where.scope, not req.query.scope — readScopeWhere() has already clamped an unknown or
-         forbidden value back to the default, and the answer must describe the shelf actually
-         being shown. */
-      canWrite: canWriteScope(req.user, where.scope),
+      /* Two separate questions, and a person needs YES to both before a button appears:
+       *
+       *   1. is this the shelf they write to?   canWriteScope() — a group owner writes to their
+       *      own group shelf, never to the universal one
+       *   2. does their ROLE allow that action?  the permission ticks from section 11
+       *
+       * where.scope, not req.query.scope — readScopeWhere() has already clamped an unknown or
+       * forbidden value back to the default, and the answer must describe the shelf actually
+       * being shown. */
+      canWrite: canWriteScope(req.user, where.scope) && !!libraryRights.add,
+      canEdit: canWriteScope(req.user, where.scope) && !!libraryRights.edit,
+      canDelete: canWriteScope(req.user, where.scope) && !!libraryRights.delete,
       /* The shelf this person writes to, whichever one they are looking at. The frontend uses
          it to say "this goes on your group shelf" rather than letting them guess. */
       writeScope: canWriteLibrary(req.user) ? writeScope(req.user).scope : null,
@@ -1357,6 +1385,7 @@ app.post(
   '/api/library/taxonomy/:type',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'add'),
   wrap(async (req, res) => {
     const def = taxonomyOf(req.params.type);
     const target = writeScope(req.user);
@@ -1398,6 +1427,7 @@ app.patch(
   '/api/library/taxonomy/:type/:id',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'edit'),
   wrap(async (req, res) => {
     const def = taxonomyOf(req.params.type);
     const row = await q1(`SELECT * FROM ${def.table} WHERE id = ?`, [asInt(req.params.id)]);
@@ -1438,6 +1468,7 @@ app.delete(
   '/api/library/taxonomy/:type/:id',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'delete'),
   wrap(async (req, res) => {
     const def = taxonomyOf(req.params.type);
     const row = await q1(`SELECT * FROM ${def.table} WHERE id = ?`, [asInt(req.params.id)]);
@@ -1609,6 +1640,7 @@ app.post(
   '/api/library/books',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'add'),
   wrap(async (req, res) => {
     const target = writeScope(req.user);
     const book = validateBook(req.body);
@@ -1631,6 +1663,7 @@ app.patch(
   '/api/library/books/:id',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'edit'),
   wrap(async (req, res) => {
     const current = await q1('SELECT * FROM books WHERE id = ?', [asInt(req.params.id)]);
     assertOwnRow(req.user, current);
@@ -1654,6 +1687,7 @@ app.delete(
   '/api/library/books/:id',
   protect,
   requireLibraryWrite,
+  requirePermission('library', 'delete'),
   wrap(async (req, res) => {
     const book = await q1('SELECT * FROM books WHERE id = ?', [asInt(req.params.id)]);
     assertOwnRow(req.user, book);
@@ -1793,10 +1827,17 @@ app.post(
     const generated = !req.body.password;
     const password = validatePassword(req.body.password || crypto.randomBytes(6).toString('hex'));
 
+    /* Every member must land in a role. Without one they would sign in to a dashboard and
+       nothing else, because section 11 treats "no role" as no access — which looks like a
+       broken account rather than a deliberate setting. ensureGroupRoles() makes this group's
+       pair the first time it is needed, so this works for groups created before roles existed. */
+    const roles = await ensureGroupRoles(group.id);
+    const memberRole = roles.find((r) => r.is_system && !r.is_locked) || null;
+
     const result = await q(
-      `INSERT INTO users (full_name, email, phone, password, role, group_id, status)
-       VALUES (?, ?, ?, ?, 'group_member', ?, 'active')`,
-      [full_name, email, phone, password, group.id] // TODO(hash)
+      `INSERT INTO users (full_name, email, phone, password, role, role_id, group_id, status)
+       VALUES (?, ?, ?, ?, 'group_member', ?, ?, 'active')`,
+      [full_name, email, phone, password, memberRole ? memberRole.id : null, group.id] // TODO(hash)
     );
 
     const member = await q1('SELECT * FROM users WHERE id = ?', [result.insertId]);
@@ -1880,7 +1921,603 @@ app.delete(
 
 
 /* ==========================================================================================
- *  SECTION 11 — MODULE: ADMIN                                                /api/admin
+ *  SECTION 11 — MODULE: ROLES, PERMISSIONS AND PEOPLE               /api/roles  /api/team
+ *
+ *  One piece of code, used twice:
+ *
+ *    YOU (company owner)   create roles and team logins for YOUR company       scope universal
+ *    A GROUP OWNER         creates roles and member logins for THEIR school    scope group
+ *
+ *  Neither can see or touch the other's. The scope is taken from the signed-in account every
+ *  single time and never from the request body, so there is nothing a crafted request can set
+ *  to reach across the wall. That is the same rule the Library uses.
+ *
+ *    11.1  THE MODULE LIST      what there is to grant, per scope
+ *    11.2  WORKING OUT ACCESS   turning a role into a yes/no answer
+ *    11.3  GROUP ROLES          every group gets its own pair, made on demand
+ *    11.4  ROUTES: ROLES        create, rename, delete, and the permission matrix
+ *    11.5  ROUTES: PEOPLE       create a login, change it, remove it
+ * ========================================================================================== */
+
+/* ----- 11.1 The module list ------------------------------------------------------------------
+ * Modules are something you and I add in code, not something a user creates — so they live
+ * here rather than in a table. Adding one is a single line, with no DDL to run.
+ *
+ * `always: true` marks a module nobody can be locked out of. Without one of these a person
+ * could sign in to a blank screen with nowhere to go, which looks like a broken app.
+ * -------------------------------------------------------------------------------------------- */
+
+const MODULES = {
+  universal: [
+    { code: 'dashboard', label: 'Dashboard',       hint: 'The overview screen.',                   always: true },
+    { code: 'library',   label: 'Library',         hint: 'Books, syllabuses, classes and subjects.' },
+    { code: 'plans',     label: 'Plans & pricing', hint: 'What you sell and what it costs.' },
+    { code: 'customers', label: 'Customers',       hint: 'Everybody who has signed up.' },
+    { code: 'payments',  label: 'Payments',        hint: 'Orders and money collected.' },
+    { code: 'team',      label: 'Users & roles',   hint: 'This screen. Grant with care.' },
+  ],
+  group: [
+    { code: 'dashboard', label: 'Dashboard',       hint: 'The overview screen.',                   always: true },
+    { code: 'library',   label: 'Library',         hint: "Your group's own books and lists." },
+    { code: 'team',      label: 'Members & roles', hint: 'This screen. Grant with care.' },
+    { code: 'billing',   label: 'Plan & billing',  hint: 'Your subscription and seats.' },
+    { code: 'settings',  label: 'Group settings',  hint: 'Group name and join code.' },
+  ],
+};
+
+const ACTIONS = ['view', 'add', 'edit', 'delete'];
+
+/** Which side of the wall is this person on? Individual customers are on neither. */
+function scopeOfUser(user) {
+  if (isStaff(user)) return 'universal';
+  if (isGroupUser(user)) return 'group';
+  return null;
+}
+
+/** The scope a person administers, or a 403. Used by every route in this section. */
+function adminScope(user) {
+  const scope = scopeOfUser(user);
+  if (!scope) throw forbid('Your account does not manage any users.');
+  return scope;
+}
+
+const modulesFor = (scope) => MODULES[scope] || [];
+const moduleExists = (scope, code) => modulesFor(scope).some((m) => m.code === code);
+
+/* The two accounts that always have everything, inside their own scope only. An owner who
+ * could untick their own "Users & roles" box would be one mis-click from being unable to put
+ * it back — so the answer for them is decided here in code and never read from the table. */
+const isScopeOwner = (user) => user?.role === 'owner' || user?.role === 'group_owner';
+
+
+/* ----- 11.2 Working out access ---------------------------------------------------------------
+ * Returns a plain object the frontend can read directly:
+ *     { dashboard: { view:true, add:false, edit:false, delete:false }, library: {...} }
+ * A module missing from the object means no access at all. Absence is a denial, so a module
+ * added next month stays hidden until somebody ticks it on, rather than opening itself up.
+ * -------------------------------------------------------------------------------------------- */
+
+const fullRights = () => ({ view: true, add: true, edit: true, delete: true });
+const noRights = () => ({ view: false, add: false, edit: false, delete: false });
+
+async function permissionsOf(user) {
+  const scope = scopeOfUser(user);
+
+  /* An individual customer has no modules to grant. They are not staff and not in a group —
+   * their screens are decided by what they have paid for, not by a role. */
+  if (!scope) return { scope: null, modules: [], permissions: {} };
+
+  const list = modulesFor(scope);
+  const permissions = {};
+
+  if (isScopeOwner(user)) {
+    for (const m of list) permissions[m.code] = fullRights();
+    return { scope, modules: list, permissions, role_name: user.role === 'owner' ? 'Owner' : 'Group owner' };
+  }
+
+  for (const m of list) permissions[m.code] = m.always ? { ...noRights(), view: true } : noRights();
+
+  if (!user.role_id) return { scope, modules: list, permissions, role_name: null };
+
+  const role = await q1('SELECT * FROM roles WHERE id = ?', [user.role_id]);
+  if (!role) return { scope, modules: list, permissions, role_name: null };
+
+  /* A locked role is full access by definition — that is what locked means. */
+  if (role.is_locked) {
+    for (const m of list) permissions[m.code] = fullRights();
+    return { scope, modules: list, permissions, role_name: role.name };
+  }
+
+  const rows = await q('SELECT * FROM role_permissions WHERE role_id = ?', [role.id]);
+  for (const r of rows) {
+    if (!moduleExists(scope, r.module_code)) continue; // a module from the other scope, or retired
+    permissions[r.module_code] = {
+      view: !!r.can_view || !!r.can_add || !!r.can_edit || !!r.can_delete,
+      add: !!r.can_add,
+      edit: !!r.can_edit,
+      delete: !!r.can_delete,
+    };
+  }
+
+  /* "May add but may not view" is not a thing a person can act on, so view is forced on above
+   * whenever any other box is ticked. It stops a role that looks generous on the permissions
+   * screen from being useless in practice. */
+
+  for (const m of list) if (m.always) permissions[m.code].view = true;
+
+  return { scope, modules: list, permissions, role_name: role.name };
+}
+
+/** Guards a route behind one module and one action. */
+function requirePermission(moduleCode, action) {
+  return wrap(async (req, _res, next) => {
+    const { permissions } = await permissionsOf(req.user);
+    if (permissions[moduleCode]?.[action]) return next();
+    throw forbid(`Your role does not allow you to ${action} in this area.`);
+  });
+}
+
+
+/* ----- 11.3 Group roles ----------------------------------------------------------------------
+ * A group's two starting roles are made the first time the group needs them, rather than
+ * seeded in SQL. There is one universal scope but a group per customer, so seeding them would
+ * mean a migration every time somebody signs up — and every group you already have would have
+ * been left without any.
+ * -------------------------------------------------------------------------------------------- */
+
+async function ensureGroupRoles(groupId) {
+  const existing = await q('SELECT * FROM roles WHERE scope = "group" AND group_id = ?', [groupId]);
+  if (existing.length) return existing;
+
+  await q(
+    `INSERT INTO roles (scope, group_id, name, description, is_system, is_locked, sort_order)
+     VALUES ('group', ?, 'Group owner', 'Full access inside this group. Cannot be changed.', 1, 1, 1),
+            ('group', ?, 'Member',      'A starting point for your people. Tick on what they need.', 1, 0, 2)`,
+    [groupId, groupId]
+  );
+
+  const roles = await q('SELECT * FROM roles WHERE scope = "group" AND group_id = ?', [groupId]);
+  const member = roles.find((r) => r.name === 'Member');
+  const owner = roles.find((r) => r.name === 'Group owner');
+
+  /* Same modest start as the universal "Team member": look, don't touch. */
+  if (member) {
+    await q(
+      `INSERT INTO role_permissions (role_id, module_code, can_view) VALUES (?, 'dashboard', 1), (?, 'library', 1)`,
+      [member.id, member.id]
+    );
+  }
+
+  /* Put the people already in this group into the right one, so nobody is left role-less. */
+  if (owner) {
+    await q('UPDATE users SET role_id = ? WHERE group_id = ? AND role = "group_owner" AND role_id IS NULL', [owner.id, groupId]);
+  }
+  if (member) {
+    await q('UPDATE users SET role_id = ? WHERE group_id = ? AND role = "group_member" AND role_id IS NULL', [member.id, groupId]);
+  }
+
+  return roles;
+}
+
+/** The roles of whichever scope this person administers, making a group's pair if needed. */
+async function rolesInScope(user) {
+  const scope = adminScope(user);
+  if (scope === 'group') await ensureGroupRoles(user.group_id);
+
+  return q(
+    `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE u.role_id = r.id) AS people
+       FROM roles r
+      WHERE r.scope = ? AND ${scope === 'group' ? 'r.group_id = ?' : 'r.group_id IS NULL'}
+      ORDER BY r.sort_order, r.name`,
+    scope === 'group' ? [scope, user.group_id] : [scope]
+  );
+}
+
+/** Fetches one role and proves it belongs to the caller's scope before anything touches it. */
+async function roleIOwn(user, id) {
+  const scope = adminScope(user);
+  const role = await q1('SELECT * FROM roles WHERE id = ?', [asInt(id)]);
+
+  if (!role || role.scope !== scope) throw new HttpError(404, 'That role no longer exists.');
+  if (scope === 'group' && Number(role.group_id) !== Number(user.group_id)) {
+    throw new HttpError(404, 'That role no longer exists.');
+  }
+  return role;
+}
+
+
+/* ----- 11.4 Routes: roles --------------------------------------------------------------------- */
+
+/** What there is to grant, plus what the person asking already has. */
+app.get(
+  '/api/roles/modules',
+  protect,
+  wrap(async (req, res) => {
+    const scope = adminScope(req.user);
+    res.json({ scope, actions: ACTIONS, modules: modulesFor(scope) });
+  })
+);
+
+/** Everything the signed-in person may do. The frontend hides screens and buttons with this. */
+app.get(
+  '/api/auth/my-permissions',
+  protect,
+  wrap(async (req, res) => {
+    res.json(await permissionsOf(req.user));
+  })
+);
+
+app.get(
+  '/api/roles',
+  protect,
+  requirePermission('team', 'view'),
+  wrap(async (req, res) => {
+    res.json({ scope: scopeOfUser(req.user), roles: await rolesInScope(req.user) });
+  })
+);
+
+app.post(
+  '/api/roles',
+  protect,
+  requirePermission('team', 'add'),
+  wrap(async (req, res) => {
+    const scope = adminScope(req.user);
+    const name = clean(req.body.name);
+    const description = clean(req.body.description) || null;
+
+    if (!name) throw bad('Please give the role a name.');
+    if (String(name).length > 80) throw bad('That name is too long. Keep it under 80 characters.');
+
+    if (scope === 'group') await ensureGroupRoles(req.user.group_id);
+    const group_id = scope === 'group' ? req.user.group_id : null;
+
+    /* Caught here for a readable message; the unique index catches it again underneath, which
+     * is what makes two people pressing Save at the same moment safe. */
+    const clashRow = await q1(
+      `SELECT id FROM roles WHERE name = ? AND scope = ? AND ${group_id ? 'group_id = ?' : 'group_id IS NULL'}`,
+      group_id ? [name, scope, group_id] : [name, scope]
+    );
+    if (clashRow) throw clash(`There is already a role called "${name}".`);
+
+    let result;
+    try {
+      result = await q(
+        'INSERT INTO roles (scope, group_id, name, description, sort_order) VALUES (?, ?, ?, ?, 50)',
+        [scope, group_id, name, description]
+      );
+    } catch (e) {
+      if (e.code === 'ER_DUP_ENTRY') throw clash(`There is already a role called "${name}".`);
+      throw e;
+    }
+
+    /* A brand new role starts with the dashboard only, so it is never a blank screen. */
+    await q('INSERT INTO role_permissions (role_id, module_code, can_view) VALUES (?, "dashboard", 1)', [
+      result.insertId,
+    ]);
+
+    res.status(201).json({
+      message: 'Role created. Now choose what it can do.',
+      role: await q1('SELECT *, 0 AS people FROM roles WHERE id = ?', [result.insertId]),
+    });
+  })
+);
+
+app.patch(
+  '/api/roles/:id',
+  protect,
+  requirePermission('team', 'edit'),
+  wrap(async (req, res) => {
+    const role = await roleIOwn(req.user, req.params.id);
+    if (role.is_system) throw forbid('This role is built in, so its name cannot be changed.');
+
+    const name = clean(req.body.name) || role.name;
+    const description = req.body.description === undefined ? role.description : clean(req.body.description) || null;
+
+    try {
+      await q('UPDATE roles SET name = ?, description = ? WHERE id = ?', [name, description, role.id]);
+    } catch (e) {
+      if (e.code === 'ER_DUP_ENTRY') throw clash(`There is already a role called "${name}".`);
+      throw e;
+    }
+
+    res.json({ message: 'Role updated.', role: await q1('SELECT * FROM roles WHERE id = ?', [role.id]) });
+  })
+);
+
+app.delete(
+  '/api/roles/:id',
+  protect,
+  requirePermission('team', 'delete'),
+  wrap(async (req, res) => {
+    const role = await roleIOwn(req.user, req.params.id);
+    if (role.is_system) throw forbid('This role is built in and cannot be removed.');
+
+    /* Refused rather than silently emptying people's access. The column is ON DELETE SET NULL
+     * underneath, so a role that slipped through would leave people with no access at all —
+     * and they would find out by being locked out, not by being told. */
+    const held = await q1('SELECT COUNT(*) AS n FROM users WHERE role_id = ?', [role.id]);
+    if (Number(held.n) > 0) {
+      throw clash(
+        `${held.n} ${Number(held.n) === 1 ? 'person holds' : 'people hold'} this role. ` +
+          'Move them to another role first, then delete it.'
+      );
+    }
+
+    await q('DELETE FROM roles WHERE id = ?', [role.id]);
+    res.json({ message: 'Role removed.' });
+  })
+);
+
+/** The ticked boxes for one role, filled out for every module so the screen can draw the grid. */
+app.get(
+  '/api/roles/:id/permissions',
+  protect,
+  requirePermission('team', 'view'),
+  wrap(async (req, res) => {
+    const role = await roleIOwn(req.user, req.params.id);
+    const list = modulesFor(role.scope);
+    const rows = await q('SELECT * FROM role_permissions WHERE role_id = ?', [role.id]);
+    const byCode = Object.fromEntries(rows.map((r) => [r.module_code, r]));
+
+    res.json({
+      role,
+      actions: ACTIONS,
+      modules: list,
+      permissions: list.map((m) => {
+        const r = byCode[m.code];
+        const locked = !!role.is_locked;
+        return {
+          module_code: m.code,
+          label: m.label,
+          hint: m.hint,
+          always: !!m.always,
+          can_view: locked || (m.always ? true : !!r?.can_view),
+          can_add: locked || !!r?.can_add,
+          can_edit: locked || !!r?.can_edit,
+          can_delete: locked || !!r?.can_delete,
+        };
+      }),
+    });
+  })
+);
+
+/** Saves the whole grid in one go. Simpler to reason about than patching a box at a time. */
+app.put(
+  '/api/roles/:id/permissions',
+  protect,
+  requirePermission('team', 'edit'),
+  wrap(async (req, res) => {
+    const role = await roleIOwn(req.user, req.params.id);
+    if (role.is_locked) throw forbid('This role always has full access, so there is nothing to save.');
+
+    const incoming = Array.isArray(req.body.permissions) ? req.body.permissions : [];
+    if (!incoming.length) throw bad('No permissions were sent.');
+
+    const rows = [];
+    for (const item of incoming) {
+      const code = clean(item.module_code);
+      if (!code || !moduleExists(role.scope, code)) continue; // ignore anything not ours
+      const add = !!item.can_add;
+      const edit = !!item.can_edit;
+      const del = !!item.can_delete;
+      const view = !!item.can_view || add || edit || del; // see note in permissionsOf()
+      rows.push([role.id, code, view ? 1 : 0, add ? 1 : 0, edit ? 1 : 0, del ? 1 : 0]);
+    }
+    if (!rows.length) throw bad('None of those modules belong to this role.');
+
+    /* Replace the set rather than updating in place: one statement, and a module left out of
+     * the request ends up correctly with no access instead of keeping a stale row. */
+    await q('DELETE FROM role_permissions WHERE role_id = ?', [role.id]);
+    await q(
+      'INSERT INTO role_permissions (role_id, module_code, can_view, can_add, can_edit, can_delete) VALUES ?',
+      [rows]
+    );
+
+    res.json({ message: 'Permissions saved.', saved: rows.length });
+  })
+);
+
+
+/* ----- 11.5 Routes: people -------------------------------------------------------------------
+ * One door for both scopes. Who they become is worked out from the person doing the creating:
+ * you create "team", a group owner creates "group_member". Never from the request.
+ * -------------------------------------------------------------------------------------------- */
+
+const PERSON_COLUMNS = `u.id, u.full_name, u.email, u.phone, u.role, u.role_id, u.status,
+                        u.last_login_at, u.created_at, r.name AS role_name, r.is_locked AS role_is_locked`;
+
+async function peopleInScope(user) {
+  const scope = adminScope(user);
+
+  if (scope === 'group') {
+    await ensureGroupRoles(user.group_id);
+    return q(
+      `SELECT ${PERSON_COLUMNS} FROM users u LEFT JOIN roles r ON r.id = u.role_id
+        WHERE u.group_id = ? ORDER BY (u.role = 'group_owner') DESC, u.full_name`,
+      [user.group_id]
+    );
+  }
+
+  return q(
+    `SELECT ${PERSON_COLUMNS} FROM users u LEFT JOIN roles r ON r.id = u.role_id
+      WHERE u.role IN ('owner','team') ORDER BY (u.role = 'owner') DESC, u.full_name`
+  );
+}
+
+app.get(
+  '/api/team',
+  protect,
+  requirePermission('team', 'view'),
+  wrap(async (req, res) => {
+    const scope = scopeOfUser(req.user);
+    const people = await peopleInScope(req.user);
+
+    res.json({
+      scope,
+      people: people.map((p) => ({
+        ...p,
+        is_you: p.id === req.user.id,
+        /* The one account that holds the whole scope together is not editable from here.
+           The frontend greys the buttons out; the routes below refuse it as well. */
+        is_scope_owner: p.role === 'owner' || p.role === 'group_owner',
+      })),
+    });
+  })
+);
+
+app.post(
+  '/api/team',
+  protect,
+  requirePermission('team', 'add'),
+  wrap(async (req, res) => {
+    const scope = adminScope(req.user);
+
+    const full_name = clean(req.body.full_name);
+    const email = clean(req.body.email) ? String(clean(req.body.email)).toLowerCase() : null;
+    const phone = clean(req.body.phone) ? toE164(req.body.phone) : null;
+
+    if (!full_name) throw bad('Please enter their full name.');
+    if (!email || !EMAIL_RE.test(email)) throw bad('Please enter a valid email address.');
+
+    /* A seat is a seat whichever screen it is bought from, so the same check runs here as on
+     * the group screen. Without it this route would be a way around the seat count. */
+    if (scope === 'group') {
+      const group = await myGroup(req);
+      const used = await q1('SELECT COUNT(*) AS n FROM users WHERE group_id = ?', [group.id]);
+      if (Number(used.n) >= Number(group.seats_total)) {
+        throw clash(`All ${group.seats_total} seats are taken. Buy more seats before adding anyone else.`);
+      }
+    }
+
+    const taken = await q1('SELECT id FROM users WHERE email = ? OR (? IS NOT NULL AND phone = ?)', [
+      email,
+      phone,
+      phone,
+    ]);
+    if (taken) throw clash('Somebody already has an account with those details.');
+
+    /* The role must be one of ours, and must not be an owner role — an owner is made by buying
+     * a plan or by being the company, never by being handed the role on this screen. */
+    let role = null;
+    if (req.body.role_id) {
+      role = await roleIOwn(req.user, req.body.role_id);
+      if (role.is_locked) throw bad('That role is reserved for the owner. Pick another one.');
+    } else {
+      const roles = await rolesInScope(req.user);
+      role = roles.find((r) => r.is_system && !r.is_locked) || null;
+    }
+
+    const generated = !req.body.password;
+    const password = validatePassword(req.body.password || crypto.randomBytes(6).toString('hex'));
+    const accountRole = scope === 'group' ? 'group_member' : 'team';
+    const group_id = scope === 'group' ? req.user.group_id : null;
+
+    const result = await q(
+      `INSERT INTO users (full_name, email, phone, password, role, role_id, group_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+      [full_name, email, phone, password, accountRole, role ? role.id : null, group_id] // TODO(hash)
+    );
+
+    const created = await q1(
+      `SELECT ${PERSON_COLUMNS} FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
+      [result.insertId]
+    );
+
+    res.status(201).json({
+      message: `${full_name} can now sign in.`,
+      person: created,
+      /* Shown once and never stored anywhere readable. If it is lost, set a new one. */
+      temporary_password: generated ? password : undefined,
+    });
+  })
+);
+
+/** Fetches somebody in the caller's scope, refusing anyone outside it or the owner themselves. */
+async function personIAdminister(user, id) {
+  const scope = adminScope(user);
+  const target = await q1('SELECT * FROM users WHERE id = ?', [asInt(id)]);
+  if (!target) throw new HttpError(404, 'That person no longer exists.');
+
+  if (scope === 'group') {
+    if (Number(target.group_id) !== Number(user.group_id)) throw new HttpError(404, 'That person is not in your group.');
+  } else if (!['owner', 'team'].includes(target.role)) {
+    throw new HttpError(404, 'That person is not on your team.');
+  }
+
+  if (target.role === 'owner' || target.role === 'group_owner') {
+    throw forbid('The owner account cannot be changed from this screen.');
+  }
+  return target;
+}
+
+app.patch(
+  '/api/team/:id',
+  protect,
+  requirePermission('team', 'edit'),
+  wrap(async (req, res) => {
+    const target = await personIAdminister(req.user, req.params.id);
+
+    const full_name = clean(req.body.full_name) || target.full_name;
+    const phone = req.body.phone === undefined ? target.phone : clean(req.body.phone) ? toE164(req.body.phone) : null;
+    const status = ['active', 'suspended'].includes(req.body.status) ? req.body.status : target.status;
+
+    let role_id = target.role_id;
+    if (req.body.role_id !== undefined) {
+      if (req.body.role_id === null || req.body.role_id === '') {
+        role_id = null;
+      } else {
+        const role = await roleIOwn(req.user, req.body.role_id);
+        if (role.is_locked) throw bad('That role is reserved for the owner. Pick another one.');
+        role_id = role.id;
+      }
+    }
+
+    if (phone && phone !== target.phone) {
+      const taken = await q1('SELECT id FROM users WHERE phone = ? AND id <> ?', [phone, target.id]);
+      if (taken) throw clash('Somebody already uses that phone number.');
+    }
+
+    /* A new password only when one was actually typed. An empty box means "leave it alone",
+     * not "wipe it" — otherwise editing a name would quietly lock somebody out. */
+    if (clean(req.body.password)) {
+      const password = validatePassword(req.body.password);
+      await q('UPDATE users SET password = ? WHERE id = ?', [password, target.id]); // TODO(hash)
+    }
+
+    await q('UPDATE users SET full_name = ?, phone = ?, status = ?, role_id = ? WHERE id = ?', [
+      full_name,
+      phone,
+      status,
+      role_id,
+      target.id,
+    ]);
+
+    res.json({
+      message: 'Saved.',
+      person: await q1(
+        `SELECT ${PERSON_COLUMNS} FROM users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
+        [target.id]
+      ),
+    });
+  })
+);
+
+app.delete(
+  '/api/team/:id',
+  protect,
+  requirePermission('team', 'delete'),
+  wrap(async (req, res) => {
+    const target = await personIAdminister(req.user, req.params.id);
+    if (target.id === req.user.id) throw bad('You cannot remove your own account.');
+
+    await q('DELETE FROM users WHERE id = ?', [target.id]);
+    res.json({ message: `${target.full_name} has been removed.` });
+  })
+);
+
+
+/* ==========================================================================================
+ *  SECTION 12 — MODULE: ADMIN                                                /api/admin
  *  ------------------------------------------------------------------------------------------
  *  The company owner's dashboard: how the business is doing, and the records behind it.
  *  Staff only. Nothing here can write inside a customer's group.
@@ -1896,6 +2533,7 @@ app.get(
   '/api/admin/overview',
   protect,
   requireStaff,
+  requirePermission('dashboard', 'view'),
   wrap(async (_req, res) => {
     const one = async (sql) => Number((await q1(sql)).n);
 
@@ -1941,6 +2579,7 @@ app.get(
   '/api/admin/customers',
   protect,
   requireStaff,
+  requirePermission('customers', 'view'),
   wrap(async (req, res) => {
     const filters = [`u.role IN ('individual','group_owner','group_member')`];
     const params = [];
@@ -1976,6 +2615,7 @@ app.get(
   '/api/admin/subscriptions',
   protect,
   requireStaff,
+  requirePermission('customers', 'view'),
   wrap(async (req, res) => {
     const status = clean(req.query.status);
     res.json(
@@ -1999,6 +2639,7 @@ app.get(
   '/api/admin/orders',
   protect,
   requireStaff,
+  requirePermission('payments', 'view'),
   wrap(async (req, res) => {
     const status = clean(req.query.status);
     res.json(
@@ -2020,6 +2661,7 @@ app.get(
   '/api/admin/groups',
   protect,
   requireStaff,
+  requirePermission('customers', 'view'),
   wrap(async (_req, res) => {
     res.json(
       await q(
@@ -2037,7 +2679,7 @@ app.get(
 
 
 /* ==========================================================================================
- *  SECTION 12 — ERRORS & START
+ *  SECTION 13 — ERRORS & START
  * ========================================================================================== */
 
 /** Open this in a browser to prove the backend is reachable. */
