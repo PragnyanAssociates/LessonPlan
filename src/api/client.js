@@ -16,7 +16,7 @@
  *    4. parseError .... turns any failure into a sentence a person can read
  * ============================================================================================= */
 
-import { API_BASE_URL, APP_ORIGIN, TOKEN_KEY } from './apiConfig';
+import { API_BASE_URL, APP_ORIGIN, TOKEN_KEY, USING_LOCAL_API } from './apiConfig';
 
 /* =============================================================================================
  *  1. THE SESSION TOKEN
@@ -130,8 +130,13 @@ export function parseError(error, fallback = 'Something went wrong. Please try a
   if (error.code === 'ERR_NETWORK' || error.message === 'Network Error') {
     return (
       `Cannot reach the server at ${API_BASE_URL}. ` +
-      `Check the backend is running, and that CLIENT_URL on the backend is either unset or ` +
-      `includes ${APP_ORIGIN}.`
+      (USING_LOCAL_API
+        ? /* They pointed themselves at a local backend on purpose, via .env.local. */
+          `You are pointed at a local backend, so run \`npm start\` in the backend folder — or ` +
+          `delete lesson/.env.local and restart to use the hosted backend instead.`
+        : /* The normal case: the hosted backend. Nothing to start, so do not say "start it". */
+          `Check your internet connection and that the Railway backend service is awake.`) +
+      ` CLIENT_URL on the backend must also be unset, or include ${APP_ORIGIN}.`
     );
   }
 
