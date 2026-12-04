@@ -82,6 +82,30 @@ app.use(
  *  SECTION 2 — DATABASE
  * ========================================================================================== */
 
+/* ----- TLS -----------------------------------------------------------------------------------
+ * MySQL 8 signs you in with `caching_sha2_password`. Over a plain connection the driver has to
+ * fetch the server's RSA key first, and it refuses to do that unencrypted — anyone on the
+ * network path could swap in their own key and read your password. So it stops with
+ * "needs the server's RSA public key".
+ *
+ * The fix is to encrypt the connection. Railway's MySQL uses a self-signed certificate, which
+ * strict verification rejects, so we encrypt without verifying the certificate's issuer. That
+ * stops anybody reading the traffic. It does not prove you are talking to Railway rather than
+ * someone impersonating it — to get that you would need Railway's CA certificate, which they
+ * do not publish. It is the normal setting for a managed MySQL behind a TCP proxy, and far
+ * better than `allowPublicKeyRetrieval`, which sends everything unencrypted.
+ *
+ * A local MySQL needs none of this, so it is off for localhost.
+ * Force it either way with DB_SSL=true / DB_SSL=false in .env.
+ * -------------------------------------------------------------------------------------------- */
+function sslFor(host) {
+  if (process.env.DB_SSL === 'false') return undefined;
+  if (process.env.DB_SSL === 'true') return { rejectUnauthorized: false };
+
+  const isLocal = ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(String(host));
+  return isLocal ? undefined : { rejectUnauthorized: false };
+}
+
 function buildDbConfig() {
   const base = {
     waitForConnections: true,
@@ -120,16 +144,19 @@ function buildDbConfig() {
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
       database: url.pathname.replace(/^\//, '') || 'railway',
+      ssl: sslFor(url.hostname),
     };
   }
 
+  const host = process.env.DB_HOST || 'localhost';
   return {
     ...base,
-    host: process.env.DB_HOST || 'localhost',
+    host,
     port: Number(process.env.DB_PORT || 3306),
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'railway',
+    ssl: sslFor(host),
   };
 }
 
@@ -666,11 +693,30 @@ app.use((err, _req, res, _next) => {
   try {
     const conn = await db.getConnection();
     const [[info]] = await conn.query('SELECT DATABASE() AS db, VERSION() AS version');
+    const [[cipher]] = await conn.query("SHOW STATUS LIKE 'Ssl_cipher'");
     conn.release();
     console.log(`[db]   connected to "${info.db}" (MySQL ${info.version})`);
+    console.log(`[db]   ${cipher?.Value ? `encrypted (${cipher.Value})` : 'not encrypted (local connection)'}`);
   } catch (err) {
     console.error('[db]   could not connect:', err.message);
-    console.error('[db]   check DATABASE_URL in backend/.env');
+
+    /* Point at the real cause rather than sending you back to re-read .env. */
+    if (/RSA public key|caching_sha2_password/i.test(err.message)) {
+      console.error('[db]   -> The connection needs to be encrypted. That is automatic now;');
+      console.error('[db]      if you still see this, add DB_SSL=true to backend/.env.');
+    } else if (/Access denied/i.test(err.message)) {
+      console.error('[db]   -> Wrong username or password in DATABASE_URL.');
+    } else if (/ENOTFOUND|EAI_AGAIN/i.test(err.message)) {
+      console.error('[db]   -> The host name in DATABASE_URL could not be found. Check it for typos.');
+    } else if (/ETIMEDOUT|ECONNREFUSED/i.test(err.message)) {
+      console.error('[db]   -> Nothing answered at that host and port. If this is Railway, make sure');
+      console.error('[db]      you copied MYSQL_PUBLIC_URL, not the internal MYSQL_URL.');
+    } else if (/Unknown database/i.test(err.message)) {
+      console.error('[db]   -> That database name does not exist on the server.');
+    } else {
+      console.error('[db]   check DATABASE_URL in backend/.env');
+    }
+
     process.exit(1);
   }
 
