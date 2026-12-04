@@ -1,13 +1,45 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+/* =============================================================================================
+ *  src/index.css
+ *  The only stylesheet in the project. Everything else is Tailwind classes in the JSX.
+ *
+ *  src/index.js already imports this file, so there is nothing to wire up.
+ * ============================================================================================= */
+
+/* These three lines pull in Tailwind. They must stay at the top, in this order. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------------------------------------------------------------------------------------------
+ *  A few base rules. Tailwind handles the rest.
+ * ------------------------------------------------------------------------------------------- */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Stops a long word or a wide element pushing the page sideways on a phone. */
+  #root {
+    overflow-x: hidden;
+  }
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+/* ---------------------------------------------------------------------------------------------
+ *  Small helpers for things a single Tailwind class cannot express.
+ * ------------------------------------------------------------------------------------------- */
+@layer components {
+  /* The soft tinted background behind the Welcome page. */
+  .page-bg {
+    background:
+      radial-gradient(1100px 420px at 8% -12%, theme('colors.brand.50') 0%, transparent 62%),
+      radial-gradient(900px 360px at 100% 0%, theme('colors.accent.50') 0%, transparent 58%),
+      theme('colors.slate.50');
+  }
 }
