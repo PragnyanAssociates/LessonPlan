@@ -397,7 +397,7 @@ export function SignUp() {
           <Input
             icon={IconUser}
             autoComplete="name"
-            placeholder="Vinay Naik Bukke"
+            placeholder="Virat Kohli"
             value={form.full_name}
             onChange={set('full_name')}
           />

@@ -20,6 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import Shell from '../components/Shell';
 import api, { parseError } from '../api/client';
 import {
   Alert, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, IconCrown, IconKey,
@@ -689,13 +690,11 @@ export default function Team() {
     ? `Who is in ${group?.name || 'your group'}, and what each of them may do.`
     : 'Who is on your team, and what each of them may do.';
 
+  /* Shell draws the sidebar, the header and the page padding, and every other signed-in screen
+     goes through it. Rendering a bare <div> here instead is what made this one screen look like
+     a different app: no menu down the side, and a heading in the wrong place. */
   return (
-    <div>
-      <header className="mb-5">
-        <h1 className="text-2xl font-black tracking-tight text-ink-800 sm:text-3xl">{heading}</h1>
-        <p className="mt-1 text-sm text-ink-500">{sub}</p>
-      </header>
-
+    <Shell title={heading} subtitle={sub}>
       {error && <Alert tone="danger" className="mb-4" onClose={() => setError('')}>{error}</Alert>}
 
       <PillTabs tabs={tabs} value={tab} onChange={setTab} className="mb-5" />
@@ -711,6 +710,6 @@ export default function Team() {
       )}
 
       <ToastStack toast={toast} />
-    </div>
+    </Shell>
   );
 }

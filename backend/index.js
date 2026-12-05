@@ -191,6 +191,11 @@ class HttpError extends Error {
   constructor(status, message) {
     super(message);
     this.status = status;
+    /* We wrote this message on purpose, so it is safe to show the person. Anything that is
+     * NOT an HttpError is a crash — a stack trace, a SQL error — and the handler replaces
+     * those with something generic. Without this flag the distinction is "is the status under
+     * 500", which hides deliberate 503s like "email is not set up on this server yet". */
+    this.expose = true;
   }
 }
 
@@ -319,10 +324,27 @@ const protect = wrap(async (req, _res, next) => {
 const MAIL_READY = !!process.env.SMTP_HOST;
 const SMS_READY = !!(process.env.TWILIO_ACCOUNT_SID || process.env.MSG91_AUTH_KEY);
 
+/* SHOW_CODES=true puts the code in the reply even on the hosted site.
+ *
+ * It exists for exactly one situation: the backend is on Railway, SMTP is not set up yet, and
+ * you still need to sign accounts up to try the app. Railway sets NODE_ENV=production by
+ * itself, so without this the code is hidden AND no email goes out — the signup screen waits
+ * for a code that can never arrive.
+ *
+ * TURN IT OFF BEFORE REAL PEOPLE USE THIS. While it is on, anybody who knows the address of
+ * your API can ask for a code for an email that is not theirs and read it straight back, which
+ * is the whole of the verification gone. Set up SMTP instead and delete the variable. */
+const SHOW_CODES = process.env.SHOW_CODES === 'true';
+
 const mayRevealCode = (channel) => {
+  if (SHOW_CODES) return true;
   if (IS_PROD) return false;
   return channel === 'email' ? !MAIL_READY : !SMS_READY;
 };
+
+/** Can this code reach the person at all — by being sent, or by being shown on screen? */
+const canDeliverCode = (channel) =>
+  mayRevealCode(channel) || (channel === 'email' ? MAIL_READY : SMS_READY);
 
 /* ----- 4.1 Sending ------------------------------------------------------------------------ */
 
@@ -526,6 +548,18 @@ app.post(
         channel === 'email'
           ? 'An account already uses that email address. Try signing in instead.'
           : 'An account already uses that phone number. Try signing in instead.'
+      );
+    }
+
+    /* Say so plainly rather than claiming a code was sent. Nothing is more confusing than a
+       green "Code sent to your email" for a code that was never going anywhere — you would
+       sit refreshing an inbox and blaming your spam folder. */
+    if (!canDeliverCode(channel)) {
+      throw new HttpError(
+        503,
+        channel === 'email'
+          ? 'Email sending is not set up on this server yet, so no code can be sent. Set SMTP_HOST (and the other SMTP settings) on the backend, or set SHOW_CODES=true while you are still testing.'
+          : 'No SMS provider is set up on this server yet, so no code can be sent. Set up Twilio or MSG91 on the backend, or set SHOW_CODES=true while you are still testing.'
       );
     }
 
@@ -1963,6 +1997,17 @@ const MODULES = {
     { code: 'billing',   label: 'Plan & billing',  hint: 'Your subscription and seats.' },
     { code: 'settings',  label: 'Group settings',  hint: 'Group name and join code.' },
   ],
+
+  /* An individual customer holds no role and there is nothing to grant them — they bought a
+   * plan, and that is the whole of their access. This list is fixed, never editable, and
+   * exists so the question "may I open this screen?" has the same shape of answer for
+   * everybody. Without it the frontend needs a special case for individuals, and a special
+   * case is what put Customers and Payments in an individual's menu. */
+  individual: [
+    { code: 'dashboard', label: 'Dashboard',      hint: 'Your overview.',                always: true },
+    { code: 'library',   label: 'Library',        hint: 'The books your plan covers.' },
+    { code: 'billing',   label: 'Plan & billing', hint: 'Your plan and your payments.' },
+  ],
 };
 
 const ACTIONS = ['view', 'add', 'edit', 'delete'];
@@ -2003,9 +2048,22 @@ const noRights = () => ({ view: false, add: false, edit: false, delete: false })
 async function permissionsOf(user) {
   const scope = scopeOfUser(user);
 
-  /* An individual customer has no modules to grant. They are not staff and not in a group —
-   * their screens are decided by what they have paid for, not by a role. */
-  if (!scope) return { scope: null, modules: [], permissions: {} };
+  /* An individual customer administers nothing, so scopeOfUser() says null — but they still
+   * have screens of their own, and the frontend has to be able to ask about them in the same
+   * way it asks about everybody else's. Their set is fixed and not editable: look at the
+   * library, manage their own plan. Everything else is off, which is what keeps the company
+   * screens out of their menu.
+   *
+   * Returning an empty map here instead is what forced the frontend to treat "no permissions"
+   * as "allow everything", and that put Customers and Payments in an individual's sidebar. */
+  if (!scope) {
+    const own = modulesFor('individual');
+    const permissions = {};
+    for (const m of own) {
+      permissions[m.code] = { ...noRights(), view: true, add: m.code === 'billing' };
+    }
+    return { scope: 'individual', modules: own, permissions, role_name: null };
+  }
 
   const list = modulesFor(scope);
   const permissions = {};
@@ -2527,6 +2585,10 @@ app.delete(
  *    GET /subscriptions   who is on which plan
  *    GET /orders          every payment attempt
  *    GET /groups          the schools and teams
+ *
+ *    GET   /plans                what you sell, with how many people are on each
+ *    PATCH /plans/:id            change a price, the limits, or take one off sale
+ *    PATCH /billing-cycles/:id   change a discount, or take a cycle off sale
  * ========================================================================================== */
 
 app.get(
@@ -2678,6 +2740,175 @@ app.get(
 );
 
 
+/* ----- 12.5 Pricing ---------------------------------------------------------------------------
+ * What you sell and what it costs. Read by everybody through /api/catalog/plans — that is the
+ * screen a customer picks from — and changed only here, behind the 'plans' permission.
+ *
+ * A price change applies to NEW subscriptions only. Every subscription stores the price it was
+ * sold at, so putting a plan up tomorrow never silently re-bills somebody who signed up today.
+ * ------------------------------------------------------------------------------------------- */
+
+const money = (v, field) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) throw bad(`${field} must be a number, zero or more.`);
+  if (n > 9999999) throw bad(`${field} is too large.`);
+  return n.toFixed(2);
+};
+
+const counter = (v, field, min = 0) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min) throw bad(`${field} must be a whole number, ${min} or more.`);
+  return n;
+};
+
+app.get(
+  '/api/admin/plans',
+  protect,
+  requireStaff,
+  requirePermission('plans', 'view'),
+  wrap(async (_req, res) => {
+    const plans = await q('SELECT * FROM plans ORDER BY audience, sort_order, id');
+    const cycles = await q('SELECT * FROM billing_cycles ORDER BY sort_order, months');
+
+    /* How many people are on each plan right now. Changing the price of a plan nobody is on is
+       a different decision from changing one with two hundred subscribers, so say which it is. */
+    const counts = await q(
+      `SELECT plan_id, COUNT(*) AS n FROM subscriptions WHERE status = 'active' GROUP BY plan_id`
+    );
+    const byPlan = Object.fromEntries(counts.map((c) => [c.plan_id, Number(c.n)]));
+
+    res.json({
+      plans: plans.map((p) => ({ ...p, active_subscribers: byPlan[p.id] || 0 })),
+      cycles,
+    });
+  })
+);
+
+app.patch(
+  '/api/admin/plans/:id',
+  protect,
+  requireStaff,
+  requirePermission('plans', 'edit'),
+  wrap(async (req, res) => {
+    const plan = await q1('SELECT * FROM plans WHERE id = ?', [asInt(req.params.id)]);
+    if (!plan) throw new HttpError(404, 'That plan no longer exists.');
+
+    const b = req.body || {};
+    const name = clean(b.name) || plan.name;
+    const tagline = b.tagline === undefined ? plan.tagline : clean(b.tagline) || null;
+    const price_amount = b.price_amount === undefined ? plan.price_amount : money(b.price_amount, 'Price');
+    const extra_syllabus_price =
+      b.extra_syllabus_price === undefined
+        ? plan.extra_syllabus_price
+        : money(b.extra_syllabus_price, 'Extra syllabus price');
+    const included_syllabus_count =
+      b.included_syllabus_count === undefined
+        ? plan.included_syllabus_count
+        : counter(b.included_syllabus_count, 'Included syllabuses', 1);
+
+    const min_seats =
+      b.min_seats === undefined ? plan.min_seats : counter(b.min_seats, 'Minimum seats', 1);
+    const max_seats =
+      b.max_seats === undefined || b.max_seats === null || b.max_seats === ''
+        ? (b.max_seats === undefined ? plan.max_seats : null)
+        : counter(b.max_seats, 'Maximum seats', 1);
+
+    if (max_seats !== null && Number(max_seats) < Number(min_seats)) {
+      throw bad('Maximum seats cannot be smaller than minimum seats.');
+    }
+
+    /* An individual plan is one person by definition. Letting the seat count drift above 1
+       would make it a group plan wearing the wrong label, and the checkout prices it per seat. */
+    if (plan.audience === 'individual' && (Number(min_seats) !== 1 || (max_seats !== null && Number(max_seats) !== 1))) {
+      throw bad('An individual plan is for one person, so both seat numbers stay at 1.');
+    }
+
+    const has_ads = b.has_ads === undefined ? plan.has_ads : b.has_ads ? 1 : 0;
+    const is_active = b.is_active === undefined ? plan.is_active : b.is_active ? 1 : 0;
+
+    const features = Array.isArray(b.features)
+      ? b.features.map((f) => clean(f)).filter(Boolean).slice(0, 12)
+      : null;
+
+    /* Refuse to retire the last plan an audience has. Switching off the only individual plan
+       leaves that whole signup route with nothing to buy, and the Plans screen empty with no
+       hint why. */
+    if (!is_active && plan.is_active) {
+      const others = await q1(
+        'SELECT COUNT(*) AS n FROM plans WHERE audience = ? AND is_active = 1 AND id <> ?',
+        [plan.audience, plan.id]
+      );
+      if (Number(others.n) === 0) {
+        throw clash(
+          `This is the only ${plan.audience} plan still on sale. Switch another one on first, ` +
+            'or nobody will have anything to buy.'
+        );
+      }
+    }
+
+    await q(
+      `UPDATE plans SET name = ?, tagline = ?, price_amount = ?, has_ads = ?,
+              included_syllabus_count = ?, extra_syllabus_price = ?, min_seats = ?, max_seats = ?,
+              is_active = ?${features ? ', features = ?' : ''}
+        WHERE id = ?`,
+      features
+        ? [name, tagline, price_amount, has_ads, included_syllabus_count, extra_syllabus_price,
+           min_seats, max_seats, is_active, JSON.stringify(features), plan.id]
+        : [name, tagline, price_amount, has_ads, included_syllabus_count, extra_syllabus_price,
+           min_seats, max_seats, is_active, plan.id]
+    );
+
+    res.json({
+      message: `${name} updated. New prices apply to new subscriptions only.`,
+      plan: await q1('SELECT * FROM plans WHERE id = ?', [plan.id]),
+    });
+  })
+);
+
+app.patch(
+  '/api/admin/billing-cycles/:id',
+  protect,
+  requireStaff,
+  requirePermission('plans', 'edit'),
+  wrap(async (req, res) => {
+    const cycle = await q1('SELECT * FROM billing_cycles WHERE id = ?', [asInt(req.params.id)]);
+    if (!cycle) throw new HttpError(404, 'That billing cycle no longer exists.');
+
+    const b = req.body || {};
+    const label = clean(b.label) || cycle.label;
+
+    let discount_percent = cycle.discount_percent;
+    if (b.discount_percent !== undefined) {
+      const n = Number(b.discount_percent);
+      if (!Number.isFinite(n) || n < 0 || n > 90) throw bad('Discount must be between 0 and 90 percent.');
+      discount_percent = n.toFixed(2);
+    }
+
+    const is_active = b.is_active === undefined ? cycle.is_active : b.is_active ? 1 : 0;
+
+    /* Same reasoning as the plans above: no cycles on sale means no way to pay for anything. */
+    if (!is_active && cycle.is_active) {
+      const others = await q1('SELECT COUNT(*) AS n FROM billing_cycles WHERE is_active = 1 AND id <> ?', [cycle.id]);
+      if (Number(others.n) === 0) {
+        throw clash('This is the only billing cycle still on sale. Switch another one on first.');
+      }
+    }
+
+    await q('UPDATE billing_cycles SET label = ?, discount_percent = ?, is_active = ? WHERE id = ?', [
+      label,
+      discount_percent,
+      is_active,
+      cycle.id,
+    ]);
+
+    res.json({
+      message: `${label} updated.`,
+      cycle: await q1('SELECT * FROM billing_cycles WHERE id = ?', [cycle.id]),
+    });
+  })
+);
+
+
 /* ==========================================================================================
  *  SECTION 13 — ERRORS & START
  * ========================================================================================== */
@@ -2709,7 +2940,7 @@ app.use((err, _req, res, _next) => {
   }
 
   res.status(status).json({
-    message: status >= 500 ? 'Something went wrong on our side. Please try again.' : err.message,
+    message: status < 500 || err.expose ? err.message : 'Something went wrong on our side. Please try again.',
   });
 });
 
@@ -2753,6 +2984,21 @@ app.use((err, _req, res, _next) => {
   );
   console.log(`[mail] ${MAIL_READY ? 'SMTP configured — real email will be sent' : 'no SMTP — codes print here'}`);
   console.log(`[sms]  ${SMS_READY ? 'provider configured — real SMS will be sent' : 'no provider — codes print here'}`);
+
+  /* Said loudly, every single boot. A shortcut you cannot see is a shortcut you forget to
+     remove, and this one turns verification off completely. */
+  if (SHOW_CODES) {
+    console.warn('');
+    console.warn('  ####################################################################');
+    console.warn('  #  SHOW_CODES=true — verification codes are returned to the browser');
+    console.warn('  #  Anybody can verify an email or phone that is not theirs.');
+    console.warn('  #  Fine while you are testing. Remove it before real people sign up.');
+    console.warn('  ####################################################################');
+    console.warn('');
+  } else if (!MAIL_READY) {
+    console.warn('[otp]  no SMTP configured — email codes cannot be sent.' +
+      (IS_PROD ? ' Signup will refuse with a 503 until you set SMTP_HOST or SHOW_CODES=true.' : ' Codes are printed here instead.'));
+  }
 
   app.listen(PORT, () => console.log(`[api]  listening on ${PORT}`));
 })();

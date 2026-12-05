@@ -12,6 +12,9 @@
  *                /group       Group        group accounts only
  *                /account     Account      your details and your password
  *                /team        Team         users, roles and what each role may do
+ *                /customers   Customers    individual users and the schools
+ *                /payments    Payments     every order
+ *                /pricing     Pricing      plans, prices and billing cycles
  *
  *  <Protected> is at the bottom: it waits for the session check to finish, then either shows
  *  the screen or sends you to /signin.
@@ -27,6 +30,7 @@ import Dashboard from './Screens/Dashboard';
 import Plans from './Screens/Plans';
 import Account from './Screens/Account';
 import Team from './Screens/Team';
+import { Customers, Payments, Pricing } from './Screens/Admin';
 
 import Library from './components/Library/Library';
 import Group from './components/Group/Group';
@@ -46,6 +50,11 @@ export default function App() {
           <Route path="/library" element={<Protected module="library"><Library /></Protected>} />
           <Route path="/account" element={<Protected><Account /></Protected>} />
           <Route path="/team" element={<Protected module="team"><Team /></Protected>} />
+
+          {/* ----- The company side. Each behind its own permission. ----- */}
+          <Route path="/customers" element={<Protected module="customers"><Customers /></Protected>} />
+          <Route path="/payments" element={<Protected module="payments"><Payments /></Protected>} />
+          <Route path="/pricing" element={<Protected module="plans"><Pricing /></Protected>} />
 
           {/* Only a paying customer has a plan to manage — staff are sent back. */}
           <Route path="/plans" element={<Protected customerOnly><Plans /></Protected>} />

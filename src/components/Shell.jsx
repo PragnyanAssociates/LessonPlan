@@ -22,7 +22,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   Badge, Brand, IconBooks, IconCap, IconChevronDown, IconGrid, IconLogOut, IconMenu, IconShield,
-  IconSettings, IconUsers, IconX, cx, initials,
+  IconCard, IconSettings, IconUsers, IconX, cx, initials,
 } from './Ui';
 
 /* =============================================================================================
@@ -52,11 +52,18 @@ export function buildNav({ user, isStaff, isGroupUser, can }) {
     });
   }
 
+  /* The company side. Each sits behind its own permission, so you can give somebody Payments
+     without giving them Pricing. A group account never sees any of them. */
+  if (allow('customers')) items.push({ to: '/customers', label: 'Customers', icon: IconUsers });
+  if (allow('payments')) items.push({ to: '/payments', label: 'Payments', icon: IconCard });
+  if (allow('plans')) items.push({ to: '/pricing', label: 'Plans & pricing', icon: IconCap });
+
   /* A group account gets its own area. Company staff never do — groups belong to customers. */
   if (isGroupUser && allow('settings')) items.push({ to: '/group', label: 'My group', icon: IconUsers });
 
-  /* Only a paying customer has a plan to look at, and in a group only if their role allows it. */
-  if (!isStaff && (!isGroupUser || allow('billing'))) {
+  /* Only a paying customer has a plan to look at. The billing module covers both shapes of
+     customer: an individual always has it, a group member only if their role was given it. */
+  if (!isStaff && allow('billing')) {
     items.push({ to: '/plans', label: 'Plan & billing', icon: IconCap });
   }
 

@@ -121,18 +121,22 @@ export function AuthProvider({ children }) {
    *     can('library')            -> may they open the Library
    *     can('library', 'add')     -> may they add a book
    *
-   * An individual customer holds no role, so there is nothing to check and can() says yes —
-   * what they may actually reach is decided by their plan, in the same way it was before roles
-   * existed. Saying no here would hide the Library from the very people who paid for it.
+   * A straight lookup for everybody, with no exceptions. Company staff, group members and
+   * individual customers all arrive here with a module map from the server — an individual's
+   * is a fixed little set (dashboard, library, their own plan) rather than an empty one.
+   *
+   * There used to be a special case saying "no permissions means allow everything", meant to
+   * keep the Library visible to individuals. It also let Customers, Payments and Plans &
+   * pricing into their sidebar. A rule with an exception in it is a rule you cannot reason
+   * about, so the exception moved to the server, where it is just data.
    */
-  const { permissionScope, permissions } = state;
+  const { permissions } = state;
   const can = useCallback(
     (moduleCode, action = 'view') => {
       if (!state.user) return false;
-      if (!permissionScope) return true;
       return !!permissions?.[moduleCode]?.[action];
     },
-    [state.user, permissionScope, permissions]
+    [state.user, permissions]
   );
 
   const value = useMemo(() => ({
