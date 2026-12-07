@@ -19,6 +19,7 @@ import api, { parseError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import Shell from '../Shell';
 import {
+  StatTiles,
   Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, IconCard, IconCheckCircle,
   IconCopy, IconCrown, IconKey, IconPencil, IconRefresh, IconSettings, IconTrash, IconUser,
   IconUsers, IconButton, Input, Loading, Modal, PillTabs, Select, StatCard, StatusBadge,
@@ -302,6 +303,13 @@ export default function Group() {
       subtitle={`${g.seats_used} of ${g.seats_total} seats used${info.subscription ? ` · ${info.subscription.plan_name}` : ''}`}
       actions={isOwner && tab === 'members' && (
         <Button icon={IconUser} disabled={seatsFull} onClick={() => setMemberForm({ open: true, member: null })}>
+      <StatTiles
+        stats={[
+          { label: 'Seats used', value: `${info.seats_used} / ${info.seats_total}`, icon: IconUsers },
+          { label: 'People', value: (info.members || []).length, icon: IconUsers, tone: 'info' },
+        ]}
+      />
+
           Add member
         </Button>
       )}

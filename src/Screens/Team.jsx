@@ -23,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import Shell from '../components/Shell';
 import api, { parseError } from '../api/client';
 import {
+  StatTiles,
   Alert, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, IconCrown, IconKey,
   IconPencil, IconPlus, IconShield, IconTrash, IconUsers, Input, Loading, Modal, PillTabs,
   Select, StatusBadge, Table, Td, Th, Tr, ToastStack, formatDate, initials, useToast,
@@ -694,7 +695,14 @@ export default function Team() {
      goes through it. Rendering a bare <div> here instead is what made this one screen look like
      a different app: no menu down the side, and a heading in the wrong place. */
   return (
-    <Shell title={heading} subtitle={sub}>
+    <Shell title={heading} subtitle={sub} titleIcon={IconShield}>
+      <StatTiles
+        stats={[
+          { label: 'Roles', value: roles ? roles.length : '—', icon: IconShield },
+          { label: 'People', value: roles ? roles.reduce((n, r) => n + Number(r.people || 0), 0) : '—', icon: IconUsers, tone: 'info' },
+        ]}
+      />
+
       {error && <Alert tone="danger" className="mb-4" onClose={() => setError('')}>{error}</Alert>}
 
       <PillTabs tabs={tabs} value={tab} onChange={setTab} className="mb-5" />

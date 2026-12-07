@@ -102,6 +102,8 @@ export const IconMenu = svg(<path d="M3 6h18M3 12h18M3 18h18" />);
 export const IconX = svg(<path d="M18 6 6 18M6 6l12 12" />);
 export const IconChevronDown = svg(<path d="m6 9 6 6 6-6" />);
 export const IconPlus = svg(<path d="M12 5v14M5 12h14" />, 2.2);
+export const IconList = svg(<><path d="M8 6h13M8 12h13M8 18h13" /><circle cx="3.5" cy="6" r="1.2" /><circle cx="3.5" cy="12" r="1.2" /><circle cx="3.5" cy="18" r="1.2" /></>);
+export const IconBell = svg(<><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></>);
 export const IconPencil = svg(<><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></>);
 export const IconTrash = svg(<><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M10 11v6M14 11v6" /></>);
 export const IconSearch = svg(<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>);
@@ -149,12 +151,16 @@ export function Brand({ to = '/', onDark = false, compact = false }) {
  *  4. BUTTONS
  * ============================================================================================= */
 
+/* The primary button is NAVY — the same colour as the sidebar, so the thing you are meant to
+ * press and the frame around the app read as one piece. `brand` is the lighter SmartEdz blue,
+ * kept for the places a navy block would be too heavy. */
 const VARIANTS = {
-  primary: 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-card',
+  primary: 'bg-ink-800 text-white hover:bg-ink-900 active:bg-ink-900 shadow-card',
+  brand: 'bg-brand-500 text-white hover:bg-brand-600 active:bg-brand-700 shadow-card',
   accent: 'bg-accent-400 text-white hover:bg-accent-500 active:bg-accent-600',
-  soft: 'bg-brand-50 text-brand-700 hover:bg-brand-100',
-  outline: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50',
-  ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+  soft: 'bg-ink-50 text-ink-700 hover:bg-ink-100',
+  outline: 'border border-ink-200 bg-white text-ink-700 hover:bg-ink-50',
+  ghost: 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
   danger: 'bg-red-600 text-white hover:bg-red-700',
   dangerSoft: 'bg-red-50 text-red-700 hover:bg-red-100',
 };
@@ -688,5 +694,145 @@ export function AuthLayout({ title, subtitle, children, footer }) {
         </main>
       </div>
     </div>
+  );
+}
+
+/* =============================================================================================
+ *  13. PAGE FURNITURE — the look every screen shares
+ *
+ *  These four pieces are what make the screens feel like one app rather than nine. They live
+ *  here, not in any screen, so a change to the look is one edit in one file.
+ * ============================================================================================= */
+
+/**
+ * The row of light stat tiles that sits under a page heading — Total books · Academic · General.
+ *
+ * This replaced a dark gradient banner. The banner looked striking in isolation and wrong in
+ * use: it pushed the actual content below the fold, repeated the heading already in the header
+ * bar, and fought the white sidebar. These say the same numbers in a quarter of the height.
+ *
+ * `stats` is [{ label, value, icon, tone }]. tone picks the icon tint: brand (default),
+ * accent, success, info.
+ */
+const TILE_TONES = {
+  brand: 'bg-brand-50 text-brand-600',
+  accent: 'bg-accent-50 text-accent-500',
+  success: 'bg-emerald-50 text-emerald-600',
+  info: 'bg-indigo-50 text-indigo-600',
+};
+
+export function StatTiles({ stats = [], className }) {
+  if (!stats.length) return null;
+  return (
+    <div className={cx('mb-5 flex flex-wrap gap-3', className)}>
+      {stats.map((s) => (
+        <div
+          key={s.label}
+          className="flex min-w-[9.5rem] flex-1 items-center gap-3 rounded-2xl border border-ink-100 bg-white px-4 py-3 shadow-card sm:flex-none"
+        >
+          {s.icon && (
+            <span className={cx('grid h-10 w-10 shrink-0 place-items-center rounded-xl', TILE_TONES[s.tone] || TILE_TONES.brand)}>
+              <s.icon className="h-5 w-5" />
+            </span>
+          )}
+          <span className="min-w-0">
+            <span className="block text-xl font-black leading-none text-ink-900">{s.value}</span>
+            <span className="mt-1 block truncate text-[11px] font-bold uppercase tracking-wide text-ink-400">
+              {s.label}
+            </span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A row of counted chips for narrowing a list — All (12) · Academic (9) · General (3).
+ *
+ * Different from PillTabs on purpose: tabs switch between screens-within-a-screen, chips filter
+ * the one list you are already looking at. Using tabs for both makes it unclear which a click
+ * is about to do.
+ */
+export function FilterChips({ chips, value, onChange, className }) {
+  if (!chips || chips.length < 2) return null;
+  return (
+    <div className={cx('flex flex-wrap gap-2', className)} role="group">
+      {chips.map((c) => {
+        const active = c.key === value;
+        return (
+          <button
+            key={c.key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(c.key)}
+            className={cx(
+              'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition',
+              active
+                ? 'border-ink-800 bg-ink-800 text-white shadow-card'
+                : 'border-ink-200 bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900'
+            )}
+          >
+            {c.icon && <c.icon className="h-3.5 w-3.5" />}
+            {c.label}
+            {c.count !== undefined && c.count !== null && (
+              <span className={cx('text-[11px] font-bold', active ? 'text-white/70' : 'text-ink-400')}>
+                ({c.count})
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Grid or list. Two buttons, one pressed. */
+export function ViewToggle({ value, onChange, className }) {
+  const opt = (key, Icon, label) => (
+    <button
+      key={key}
+      type="button"
+      aria-label={label}
+      aria-pressed={value === key}
+      onClick={() => onChange(key)}
+      className={cx(
+        'grid h-9 w-9 place-items-center rounded-lg transition',
+        value === key ? 'bg-ink-800 text-white shadow-card' : 'text-ink-400 hover:bg-ink-100 hover:text-ink-700'
+      )}
+    >
+      <Icon className="h-4 w-4" />
+    </button>
+  );
+  return (
+    <div className={cx('flex gap-1 rounded-xl border border-ink-200 bg-white p-1', className)}>
+      {opt('grid', IconGrid, 'Grid view')}
+      {opt('list', IconList, 'List view')}
+    </div>
+  );
+}
+
+/**
+ * The dashed "add one" card that sits first in a grid. Being the same size and shape as the
+ * real cards, it shows where a new one will land instead of hiding the action in a toolbar.
+ */
+export function AddCard({ title, body, actionLabel, onClick, icon: Icon = IconPlus }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex min-h-[16rem] w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-ink-200 bg-ink-50/50 p-6 text-center transition hover:border-brand-400 hover:bg-brand-50/60"
+    >
+      <span className="grid h-14 w-14 place-items-center rounded-2xl border-2 border-dashed border-ink-300 text-ink-400 transition group-hover:border-brand-400 group-hover:text-brand-600">
+        <Icon className="h-6 w-6" />
+      </span>
+      <span className="text-base font-bold text-ink-800">{title}</span>
+      {body && <span className="max-w-[16rem] text-sm leading-relaxed text-ink-500">{body}</span>}
+      {actionLabel && (
+        <span className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-ink-800 px-4 py-2 text-sm font-semibold text-white transition group-hover:bg-ink-900">
+          <Icon className="h-4 w-4" /> {actionLabel}
+        </span>
+      )}
+    </button>
   );
 }

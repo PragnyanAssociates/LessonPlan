@@ -94,8 +94,10 @@ export default function Account() {
   const roleLabel = ROLE_LABEL[user?.role] || user?.role;
 
   return (
-    <Shell title="My account" subtitle="Your details, your sign-in and your password.">
+    <Shell title="My account" subtitle="Your details, your sign-in and your password." titleIcon={IconSettings}>
       <ToastStack toast={toast} />
+
+      
 
       <div className="grid gap-5 xl:grid-cols-[1.3fr_1fr]">
         {/* ----- 1. Your details ----- */}

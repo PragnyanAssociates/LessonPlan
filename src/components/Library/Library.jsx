@@ -20,6 +20,7 @@ import api, { parseError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import Shell from '../Shell';
 import {
+  FilterChips, StatTiles, ViewToggle, IconCap, IconGrid, formatDate,
   Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, IconBooks, IconCompass,
   IconExternal, IconFilter, IconGlobe, IconLayers, IconPencil, IconPlus, IconSearch,
   IconShapes, IconSparkle, IconTrash, IconUsers, IconX, IconButton, Input, Loading, Modal,
@@ -447,58 +448,154 @@ export function BookForm({ open, onClose, book, meta, scope, onSaved, toast }) {
  *  4. BOOK CARD
  * ============================================================================================= */
 
-function BookCard({ book, canEdit, canDelete, onEdit, onDelete }) {
+function BookCard({ book, index, onOpen }) {
+  const general = book.book_type === 'general';
+  const meta = general
+    ? [book.author, book.publisher].filter(Boolean).join(' · ')
+    : [book.syllabus_name, book.class_name, book.subject_name].filter(Boolean).join(' · ');
+
+  /* The whole card is the button. Clicking anywhere on it opens the full record — the cover,
+     every field, the description and the Open link — instead of cramming all of that onto a
+     tile the size of a playing card. */
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(book)}
+      className="group flex w-full flex-col overflow-hidden rounded-2xl border border-ink-100 bg-white text-left shadow-card transition hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-lift"
+    >
+      <div className="relative aspect-[3/4] w-full shrink-0 overflow-hidden bg-ink-50">
+        {book.cover_url ? (
+          <img
+            src={book.cover_url}
+            alt=""
+            loading="lazy"
+            /* absolute + inset-0 pins the picture to the box. Set as a normal in-flow image it
+               renders at its NATURAL height — a 1200px cover then spills out and hides the
+               title and buttons underneath, which is exactly what used to happen here. */
+            className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+          />
+        ) : (
+          <span className={cx('grid h-full w-full place-items-center', general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
+            <IconBooks className={cx('h-10 w-10', general ? 'text-accent-600' : 'text-brand-600')} />
+          </span>
+        )}
+
+        {index !== undefined && (
+          <span className="absolute left-2.5 top-2.5 rounded-lg bg-ink-900/70 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-sm">
+            #{index + 1}
+          </span>
+        )}
+        {!book.is_active && (
+          <span className="absolute right-2.5 top-2.5"><Badge tone="neutral">Hidden</Badge></span>
+        )}
+      </div>
+
+      <div className="flex flex-1 flex-col gap-1 p-3.5">
+        <h3 className="line-clamp-2 text-sm font-bold uppercase leading-snug tracking-wide text-ink-900">
+          {book.title}
+        </h3>
+        {meta && <p className="line-clamp-2 text-xs leading-relaxed text-ink-500">{meta}</p>}
+        <p className="mt-auto pt-2 text-[11px] text-ink-400">
+          {book.language || (general ? 'General reading' : 'Academic')}
+          {book.edition_year ? ` · ${book.edition_year}` : ''}
+          {book.scope === 'group' ? ' · Group shelf' : ''}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+/* ---------------------------------------------------------------------------------------------
+ *  THE FULL RECORD — everything about one book, including the description and the Open link.
+ *  Edit and Delete live here too, so the tiles stay clean and nobody deletes a book by
+ *  mis-clicking a small bin icon on a grid.
+ * ------------------------------------------------------------------------------------------ */
+
+function BookDetail({ book, canEdit, canDelete, onClose, onEdit, onDelete }) {
+  if (!book) return null;
   const general = book.book_type === 'general';
   const link = book.external_url || book.file_url;
 
+  const Row = ({ label, value }) =>
+    value ? (
+      <div className="flex justify-between gap-4 border-b border-ink-100 py-2 last:border-0">
+        <dt className="shrink-0 text-xs font-semibold uppercase tracking-wide text-ink-400">{label}</dt>
+        <dd className="text-right text-sm font-semibold text-ink-800">{value}</dd>
+      </div>
+    ) : null;
+
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card transition hover:shadow-lift">
-      {/* No cover image? A tinted block, which never breaks the layout. */}
-      <div className={cx('relative grid h-24 place-items-center', general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
-        {book.cover_url ? (
-          <img src={book.cover_url} alt="" className="h-full w-full object-cover" loading="lazy" />
-        ) : (
-          <IconBooks className={cx('h-8 w-8', general ? 'text-accent-600' : 'text-brand-600')} />
-        )}
-        <span className="absolute left-2.5 top-2.5">
-          <Badge tone={general ? 'accent' : 'primary'}>{general ? 'General' : 'Academic'}</Badge>
-        </span>
-        {!book.is_active && <span className="absolute right-2.5 top-2.5"><Badge tone="neutral">Hidden</Badge></span>}
-      </div>
-
-      <div className="flex flex-1 flex-col p-4">
-        <h3 className="line-clamp-2 text-sm font-bold leading-snug text-slate-900">{book.title}</h3>
-
-        <p className="mt-1 truncate text-xs text-slate-500">
-          {general
-            ? [book.author, book.publisher].filter(Boolean).join(' · ') || 'General reading'
-            : [book.syllabus_name, book.class_name, book.subject_name].filter(Boolean).join(' · ')}
-        </p>
-
-        {book.description && <p className="mt-2 line-clamp-2 text-xs text-slate-500">{book.description}</p>}
-
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {book.language && <Badge tone="neutral">{book.language}</Badge>}
-          {book.edition_year && <Badge tone="neutral">{book.edition_year}</Badge>}
-          {book.scope === 'group' && <Badge tone="info">Group</Badge>}
-        </div>
-
-        <div className="mt-4 flex items-center gap-2 pt-1">
-          {link && (
-            <a
-              href={link}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-50 px-3 py-2 text-[13px] font-semibold text-brand-700 transition hover:bg-brand-100"
-            >
-              <IconExternal className="h-3.5 w-3.5" /> Open
-            </a>
+    <Modal open onClose={onClose} title={book.title} size="lg">
+      <div className="grid gap-5 sm:grid-cols-[11rem_1fr]">
+        <div className="relative mx-auto aspect-[3/4] w-40 overflow-hidden rounded-xl border border-ink-100 bg-ink-50 sm:mx-0 sm:w-full">
+          {book.cover_url ? (
+            <img
+              src={book.cover_url}
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+            />
+          ) : (
+            <span className={cx('grid h-full w-full place-items-center', general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
+              <IconBooks className={cx('h-10 w-10', general ? 'text-accent-600' : 'text-brand-600')} />
+            </span>
           )}
-          {canEdit && <IconButton icon={IconPencil} label="Edit" onClick={() => onEdit(book)} />}
-          {canDelete && <IconButton icon={IconTrash} label="Delete" variant="dangerSoft" onClick={() => onDelete(book)} />}
+        </div>
+
+        <div className="min-w-0">
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Badge tone={general ? 'accent' : 'primary'}>{general ? 'General' : 'Academic'}</Badge>
+            {book.scope === 'group' && <Badge tone="info">Group shelf</Badge>}
+            {!book.is_active && <Badge tone="neutral">Hidden</Badge>}
+          </div>
+
+          <dl>
+            {general ? (
+              <>
+                <Row label="Author" value={book.author} />
+                <Row label="Publisher" value={book.publisher} />
+              </>
+            ) : (
+              <>
+                <Row label="Board" value={book.syllabus_name} />
+                <Row label="Class" value={book.class_name} />
+                <Row label="Subject" value={book.subject_name} />
+                <Row label="Author" value={book.author} />
+                <Row label="Publisher" value={book.publisher} />
+              </>
+            )}
+            <Row label="Language" value={book.language} />
+            <Row label="Edition" value={book.edition_year} />
+            <Row label="Added" value={book.created_at ? formatDate(book.created_at) : null} />
+          </dl>
+
+          {book.description && (
+            <div className="mt-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Description</p>
+              <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-ink-600">{book.description}</p>
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap gap-2 border-t border-ink-100 pt-4">
+            {link ? (
+              <a
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ink-800 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-ink-900"
+              >
+                <IconExternal className="h-4 w-4" /> Open the book
+              </a>
+            ) : (
+              <span className="text-sm text-ink-400">No link on this book yet.</span>
+            )}
+            {canEdit && <Button variant="outline" icon={IconPencil} onClick={() => onEdit(book)}>Edit</Button>}
+            {canDelete && <Button variant="dangerSoft" icon={IconTrash} onClick={() => onDelete(book)}>Delete</Button>}
+          </div>
         </div>
       </div>
-    </article>
+    </Modal>
   );
 }
 
@@ -514,6 +611,8 @@ export default function Library() {
 
   const [scope, setScope] = useState('universal');   // always opens on Universal
   const [view, setView] = useState('books');          // books | manage
+  const [cardView, setCardView] = useState('grid');   // grid | list
+  const [viewing, setViewing] = useState(null);       // the book whose full record is open
   const [meta, setMeta] = useState(null);
   const [books, setBooks] = useState(null);
   const [error, setError] = useState('');
@@ -593,16 +692,22 @@ export default function Library() {
   return (
     <Shell
       title="Library"
+      titleIcon={IconBooks}
       subtitle={scope === 'group'
         ? `${auth.group?.name || 'Your group'} — private to your group`
         : 'Universal shelf — shared across Lesson Plan'}
-      actions={canWrite && view === 'books' && (
-        <Button icon={IconPlus} onClick={() => { setEditing(null); setFormOpen(true); }}>Add book</Button>
-      )}
     >
       <ToastStack toast={toast} />
 
       {error && <Alert tone="danger" className="mb-4" onClose={() => setError('')}>{error}</Alert>}
+
+      <StatTiles
+        stats={[
+          { label: 'Total books', value: books?.length ?? '—', icon: IconBooks },
+          { label: 'Academic', value: books ? academicCount : '—', icon: IconCap, tone: 'info' },
+          { label: 'General', value: books ? generalCount : '—', icon: IconLayers, tone: 'accent' },
+        ]}
+      />
 
       {/* ----- Tabs: the shelf, then what to do on it. Both INSIDE the page. ----- */}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -680,6 +785,13 @@ export default function Library() {
                     <span className="rounded-full bg-brand-500 px-1.5 text-[10px] font-bold text-white">{activeFilters}</span>
                   )}
                 </Button>
+                {/* The one place to add a book. It used to be in the header bar AND a tile in
+                    the grid; three doors to one room is two too many. */}
+                {canWrite && (
+                  <Button icon={IconPlus} className="shrink-0" onClick={() => { setEditing(null); setFormOpen(true); }}>
+                    <span className="hidden sm:inline">Add book</span>
+                  </Button>
+                )}
               </div>
 
               {showFilters && (
@@ -712,9 +824,23 @@ export default function Library() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <Badge tone="primary">{academicCount} academic</Badge>
-                <Badge tone="accent">{generalCount} general</Badge>
+              {/* Chips do the narrowing that the "Kind" dropdown in Filters also does, and both
+                  write to the same piece of state — so picking Academic here ticks Academic
+                  there. Two controls that disagree about the same list is worse than one. */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <FilterChips
+                  value={filters.book_type || 'all'}
+                  onChange={(k) => setFilters((f) => ({ ...f, book_type: k === 'all' ? '' : k }))}
+                  chips={[
+                    { key: 'all', label: 'All books', icon: IconGrid, count: (books || []).length },
+                    { key: 'academic', label: 'Academic', icon: IconCap, count: academicCount },
+                    { key: 'general', label: 'General', icon: IconLayers, count: generalCount },
+                  ]}
+                />
+                <ViewToggle value={cardView} onChange={setCardView} />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-500">
                 {scope === 'universal' && !auth.isStaff && (
                   <span>
                     Filtered to your plan:{' '}
@@ -749,21 +875,25 @@ export default function Library() {
               </EmptyState>
             </Card>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-              {books.map((b) => (
-                <BookCard
-                  key={b.id}
-                  book={b}
-                  canEdit={canEdit}
-                  canDelete={canDelete}
-                  onEdit={(book) => { setEditing(book); setFormOpen(true); }}
-                  onDelete={setRemoving}
-                />
+            <div className={cardView === 'list'
+              ? 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3'
+              : 'grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6'}>
+              {books.map((b, i) => (
+                <BookCard key={b.id} book={b} index={i} onOpen={setViewing} />
               ))}
             </div>
           )}
         </>
       )}
+
+      <BookDetail
+        book={viewing}
+        canEdit={canEdit}
+        canDelete={canDelete}
+        onClose={() => setViewing(null)}
+        onEdit={(book) => { setViewing(null); setEditing(book); setFormOpen(true); }}
+        onDelete={(book) => { setViewing(null); setRemoving(book); }}
+      />
 
       {meta && (
         <BookForm

@@ -40,8 +40,26 @@ module.exports = {
           600: '#b4651a',
           700: '#8f5015',
         },
-        /* The dark navy used for the sidebar later on. */
+        /* ----- ink: the neutral ramp, cooling into the sidebar navy at the dark end -----
+         * This is the workhorse. Body text, muted captions, borders, panel fills and the
+         * sidebar all come from here, so the greys carry a hint of blue and sit with the
+         * brand rather than fighting it.
+         *
+         * 50–200   panel fills, borders, table rules
+         * 300–500  captions, placeholders, icons that are not the point
+         * 600–900  headings, body text, and the navy of the sidebar and the buttons
+         *
+         * Only 700/800/900 existed before, so every ink-50 … ink-600 class written in the
+         * screens produced NO css at all — borders fell back to the browser default and
+         * muted text came out full black. Finishing the ramp fixes all of them at once. */
         ink: {
+          50: '#f3f6fa',
+          100: '#e5ebf2',
+          200: '#cdd8e5',
+          300: '#a3b4c8',
+          400: '#7287a1',
+          500: '#4f6584',
+          600: '#334e6e',
           700: '#1b3a5e',
           800: '#0f2744',
           900: '#0a1b30',

@@ -18,6 +18,7 @@ import api, { parseError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Shell from '../components/Shell';
 import {
+  StatTiles, IconCap, IconGrid,
   Alert, Badge, Button, Card, EmptyState, IconArrow, IconBooks, IconCard, IconChart,
   IconCompass, IconGlobe, IconRupee, IconSparkle, IconUser, IconUsers, Loading, StatCard,
   StatusBadge, Table, Td, Th, Tr, formatDate, initials, rupees,
@@ -48,6 +49,7 @@ function OwnerDashboard() {
   return (
     <Shell
       title="Overview"
+      titleIcon={IconGrid}
       subtitle="How Lesson Plan is doing."
       actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
@@ -56,18 +58,25 @@ function OwnerDashboard() {
 
       {data && (
         <>
-          {/* ----- The numbers ----- */}
+          <StatTiles
+            stats={[
+              { label: 'Customers', value: data.customers, icon: IconUsers },
+              { label: 'Collected', value: rupees(data.revenue_total), icon: IconRupee, tone: 'success' },
+              { label: 'Active plans', value: data.active_subscriptions, icon: IconCard, tone: 'info' },
+            ]}
+          />
+
+          {/* ----- The numbers behind the headline ----- */}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Customers" value={data.customers} sub={`${data.individuals} individual, ${data.group_members + data.group_owners} in groups`} icon={IconUsers} />
+            <StatCard label="Individuals" value={data.individuals} sub="One person, one plan" icon={IconUsers} />
             <StatCard label="Groups" value={data.groups} sub="Schools and teams" icon={IconUser} tone="info" />
-            <StatCard label="Active plans" value={data.active_subscriptions} sub={`${data.pending_subscriptions} waiting to pay`} icon={IconCard} tone="success" />
-            <StatCard label="Collected" value={rupees(data.revenue_total)} sub="All paid orders" icon={IconRupee} tone="accent" />
+            <StatCard label="Waiting to pay" value={data.pending_subscriptions} sub="Started but not finished" icon={IconCard} tone="warning" />
+            <StatCard label="Your team" value={data.team} sub="Owner and staff" icon={IconUser} tone="success" />
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Books" value={data.books} sub={`${data.universal_books} universal, ${data.group_books} in groups`} icon={IconBooks} />
             <StatCard label="Syllabuses" value={data.syllabuses} sub="On the universal shelf" icon={IconCompass} tone="info" />
-            <StatCard label="Your team" value={data.team} sub="Owner and staff" icon={IconUser} tone="warning" />
           </div>
 
           <div className="mt-5 grid gap-5 xl:grid-cols-[1.4fr_1fr]">
@@ -164,6 +173,14 @@ function IndividualDashboard() {
       subtitle={subscription ? `${subscription.plan_name} · ${subscription.cycle_label}` : 'No plan yet'}
       actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
+      <StatTiles
+        stats={[
+          { label: 'Academic books', value: books ? academic.length : '—', icon: IconCap },
+          { label: 'General books', value: books ? general.length : '—', icon: IconBooks, tone: 'accent' },
+          { label: 'Syllabuses', value: syllabuses?.length ?? 0, icon: IconCompass, tone: 'info' },
+        ]}
+      />
+
       {!hasActivePlan && (
         <Alert tone="warning" title="You have no active plan" className="mb-5">
           Pick a plan and choose your syllabuses — the library fills up as soon as you do.{' '}
@@ -219,6 +236,14 @@ function GroupDashboard() {
       subtitle={group ? `${group.name} · ${subscription?.plan_name || 'no plan'}` : 'Your group'}
       actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
+      <StatTiles
+        stats={[
+          { label: 'Seats used', value: `${seatsUsed} / ${seatsTotal}`, icon: IconUsers },
+          { label: 'Your own shelf', value: books ? groupBooks.length : '—', icon: IconBooks, tone: 'accent' },
+          { label: 'Academic books', value: books ? academic.length : '—', icon: IconCap, tone: 'info' },
+        ]}
+      />
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Seats used" value={`${seatsUsed} / ${seatsTotal}`} sub={`${Math.max(0, seatsTotal - seatsUsed)} free`} icon={IconUsers} />
         <StatCard label="Your syllabuses" value={syllabuses.length} sub={syllabuses.map((s) => s.code).join(' · ') || 'None yet'} icon={IconCompass} tone="info" />

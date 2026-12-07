@@ -143,6 +143,8 @@ export default function Plans() {
       title="Plan & billing"
       subtitle={current ? `Currently on ${current.plan_name}` : 'Choose a plan to unlock the library'}
     >
+      
+
       {error && <Alert tone="danger" className="mb-5" onClose={() => setError('')}>{error}</Alert>}
 
       {/* ----- What you are on now ----- */}

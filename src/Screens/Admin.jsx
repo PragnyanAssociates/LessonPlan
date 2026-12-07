@@ -24,6 +24,7 @@ import { useAuth } from '../context/AuthContext';
 import Shell from '../components/Shell';
 import api, { parseError } from '../api/client';
 import {
+  StatTiles, IconLayers,
   Alert, Badge, Button, Card, Checkbox, EmptyState, Field, IconBooks, IconCap, IconCard,
   IconPencil, IconSearch, IconUsers, Input, Loading, Modal, PillTabs, Select, StatusBadge,
   Table, Td, Th, Tr, ToastStack, formatDate, initials, rupees, titleCase, useToast,
@@ -131,10 +132,17 @@ function Customers() {
   const error = people.error || groups.error;
 
   return (
-    <Shell title="Customers" subtitle="Everybody who has signed up, and what they are on.">
+    <Shell title="Customers" subtitle="Everybody who has signed up, and what they are on." titleIcon={IconUsers}>
       {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
 
       <PillTabs tabs={tabs} value={tab} onChange={setTab} className="mb-5" />
+      <StatTiles
+        stats={[
+          { label: 'Individuals', value: people.data ? (people.data || []).filter((p) => p.role === 'individual').length : '—', icon: IconUsers },
+          { label: 'Schools', value: groups.data ? (groups.data || []).length : '—', icon: IconCap, tone: 'info' },
+          { label: 'On a plan', value: people.data ? (people.data || []).filter((p) => p.plan_name).length : '—', icon: IconCard, tone: 'success' },
+        ]}
+      />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <SearchBox
@@ -291,28 +299,16 @@ function Payments() {
     .reduce((sum, o) => sum + Number(o.amount || 0), 0);
 
   return (
-    <Shell title="Payments" subtitle="Every order, whether it went through or not.">
+    <Shell title="Payments" subtitle="Every order, whether it went through or not." titleIcon={IconCard}>
       {orders.error && <Alert tone="danger" className="mb-4">{orders.error}</Alert>}
 
-      <div className="mb-5 grid gap-4 sm:grid-cols-3">
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Collected</p>
-          <p className="mt-1 text-2xl font-black text-ink-800">{rupees(collected)}</p>
-          <p className="mt-0.5 text-xs text-ink-500">Paid orders only</p>
-        </Card>
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Orders</p>
-          <p className="mt-1 text-2xl font-black text-ink-800">{rows.length}</p>
-          <p className="mt-0.5 text-xs text-ink-500">{status ? titleCase(status) : 'All statuses'}</p>
-        </Card>
-        <Card>
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-400">Waiting to pay</p>
-          <p className="mt-1 text-2xl font-black text-ink-800">
-            {rows.filter((o) => o.status !== 'paid').length}
-          </p>
-          <p className="mt-0.5 text-xs text-ink-500">Started but not completed</p>
-        </Card>
-      </div>
+      <StatTiles
+        stats={[
+          { label: 'Collected', value: rupees(collected), icon: IconCard, tone: 'success' },
+          { label: status ? titleCase(status) : 'All orders', value: rows.length, icon: IconLayers },
+          { label: 'Waiting to pay', value: rows.filter((o) => o.status !== 'paid').length, icon: IconCap, tone: 'accent' },
+        ]}
+      />
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Field label="Show" className="w-full sm:w-52">
@@ -605,9 +601,17 @@ function Pricing() {
   );
 
   return (
-    <Shell title="Plans & pricing" subtitle="What you sell, and what it costs.">
+    <Shell title="Plans & pricing" subtitle="What you sell, and what it costs." titleIcon={IconCap}>
       <ToastStack toast={toast} />
       {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
+
+      <StatTiles
+        stats={[
+          { label: 'Plans on sale', value: data ? plans.filter((p) => p.is_active).length : '—', icon: IconCap },
+          { label: 'Billing cycles', value: data ? cycles.filter((c) => c.is_active).length : '—', icon: IconLayers, tone: 'info' },
+          { label: 'Subscribers', value: data ? plans.reduce((n, p) => n + Number(p.active_subscribers || 0), 0) : '—', icon: IconUsers, tone: 'success' },
+        ]}
+      />
 
       {!data ? (
         <Loading label="Fetching your plans…" />
