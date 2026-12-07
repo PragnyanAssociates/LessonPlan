@@ -324,23 +324,32 @@ const protect = wrap(async (req, _res, next) => {
 const MAIL_READY = !!process.env.SMTP_HOST;
 const SMS_READY = !!(process.env.TWILIO_ACCOUNT_SID || process.env.MSG91_AUTH_KEY);
 
-/* SHOW_CODES=true puts the code in the reply even on the hosted site.
+/* ===== HOW THE VERIFICATION CODE REACHES THE PERSON ========================================
  *
- * It exists for exactly one situation: the backend is on Railway, SMTP is not set up yet, and
- * you still need to sign accounts up to try the app. Railway sets NODE_ENV=production by
- * itself, so without this the code is hidden AND no email goes out — the signup screen waits
- * for a code that can never arrive.
+ * WHILE YOU ARE BUILDING (what happens now, everywhere):
+ *   The code comes back in the reply and the signup screen shows it. Local, Railway, your
+ *   team's phones — the same behaviour in all of them, with nothing to configure. That is
+ *   deliberate: a testing shortcut that only works on one machine is not a shortcut, and
+ *   there is nothing worse than "works on my laptop" when somebody else is trying to sign up.
  *
- * TURN IT OFF BEFORE REAL PEOPLE USE THIS. While it is on, anybody who knows the address of
- * your API can ask for a code for an email that is not theirs and read it straight back, which
- * is the whole of the verification gone. Set up SMTP instead and delete the variable. */
-const SHOW_CODES = process.env.SHOW_CODES === 'true';
+ * WHEN THE REAL SENDING IS READY:
+ *   Set HIDE_CODES=true on the backend. The code then stops coming back in the reply and goes
+ *   only to the inbox or the phone. Setting SMTP_HOST (and the rest) is what makes the email
+ *   actually send; HIDE_CODES is what stops the shortcut.
+ *
+ * WHY THIS IS NOT SAFE FOR REAL USERS:
+ *   While the code is in the reply, anybody who can reach your API can ask for a code for an
+ *   email address that is not theirs and read it straight back. That is the whole of the
+ *   verification gone — they could sign up as anyone. Fine for a team testing a build. Not
+ *   fine the day a stranger can reach it.
+ *
+ * The default used to be the other way round, and it meant the hosted site silently refused
+ * to sign anybody up while the laptop worked perfectly. The safer default was the less useful
+ * one, so it is now a deliberate switch you throw when the real sending works.
+ * ========================================================================================= */
+const HIDE_CODES = process.env.HIDE_CODES === 'true';
 
-const mayRevealCode = (channel) => {
-  if (SHOW_CODES) return true;
-  if (IS_PROD) return false;
-  return channel === 'email' ? !MAIL_READY : !SMS_READY;
-};
+const mayRevealCode = () => !HIDE_CODES;
 
 /** Can this code reach the person at all — by being sent, or by being shown on screen? */
 const canDeliverCode = (channel) =>
@@ -558,8 +567,8 @@ app.post(
       throw new HttpError(
         503,
         channel === 'email'
-          ? 'Email sending is not set up on this server yet, so no code can be sent. Set SMTP_HOST (and the other SMTP settings) on the backend, or set SHOW_CODES=true while you are still testing.'
-          : 'No SMS provider is set up on this server yet, so no code can be sent. Set up Twilio or MSG91 on the backend, or set SHOW_CODES=true while you are still testing.'
+          ? 'HIDE_CODES is on but no email sending is set up, so no code can reach anybody. Set SMTP_HOST (and the other SMTP settings) on the backend, or remove HIDE_CODES to show codes on screen again.'
+          : 'HIDE_CODES is on but no SMS provider is set up, so no code can reach anybody. Set up Twilio or MSG91 on the backend, or remove HIDE_CODES to show codes on screen again.'
       );
     }
 
@@ -2987,17 +2996,18 @@ app.use((err, _req, res, _next) => {
 
   /* Said loudly, every single boot. A shortcut you cannot see is a shortcut you forget to
      remove, and this one turns verification off completely. */
-  if (SHOW_CODES) {
+  if (!HIDE_CODES) {
     console.warn('');
     console.warn('  ####################################################################');
-    console.warn('  #  SHOW_CODES=true — verification codes are returned to the browser');
+    console.warn('  #  Verification codes are shown on the signup screen.');
     console.warn('  #  Anybody can verify an email or phone that is not theirs.');
-    console.warn('  #  Fine while you are testing. Remove it before real people sign up.');
+    console.warn('  #  Fine while your team is testing.');
+    console.warn('  #  Before real people sign up: set up SMTP, then HIDE_CODES=true.');
     console.warn('  ####################################################################');
     console.warn('');
   } else if (!MAIL_READY) {
-    console.warn('[otp]  no SMTP configured — email codes cannot be sent.' +
-      (IS_PROD ? ' Signup will refuse with a 503 until you set SMTP_HOST or SHOW_CODES=true.' : ' Codes are printed here instead.'));
+    console.warn('[otp]  HIDE_CODES is on but no SMTP is configured — nobody can receive a code. ' +
+      'Set SMTP_HOST, or remove HIDE_CODES.');
   }
 
   app.listen(PORT, () => console.log(`[api]  listening on ${PORT}`));
