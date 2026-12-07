@@ -211,7 +211,7 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'];
+const GENDERS = ['male', 'female', 'other'];
 
 /** Trim it; empty string and undefined both become null. */
 function clean(v) {

@@ -4,13 +4,23 @@
  *  BOTH auth screens live in this one file, because they are the same screen with a different
  *  form. They are still two separate pages with their own URLs:
  *
- *        /signin   ->  <SignIn />     exported from SECTION 2
- *        /signup   ->  <SignUp />     exported from SECTION 3
+ *        /signin   ->  <SignIn />     exported from SECTION 5
+ *        /signup   ->  <SignUp />     exported from SECTION 6
+ *
+ *  Styled to match Welcome.jsx: same blob backdrop, same brand lockup, same motion, same fluid
+ *  clamp() sizing. Locked to one viewport height — the PAGE never scrolls.
+ *
+ *  Sign-up has seven fields and cannot shrink to fit a 667px phone, so the CARD BODY scrolls
+ *  inside a fixed shell. The frame, brand, back button and footer stay put; only the fields
+ *  move, and only when they have to. On a normal desktop there is nothing to scroll at all.
  *
  *  Sections:
- *    1. VerifiedField .. an email or phone box that sends and checks its own code
- *    2. SignIn ......... email or phone + password
- *    3. SignUp ......... ONE screen: name, date of birth, gender, email, phone, password
+ *    1. Motion + helpers
+ *    2. Backdrop
+ *    3. Shell ........... back button, brand, left pitch, the card itself
+ *    4. VerifiedField ... an email or phone box that sends and checks its own code
+ *    5. SignIn .......... email or phone + password
+ *    6. SignUp .......... ONE screen: name, date of birth, gender, email, phone, password
  *
  *  Sign-up is deliberately a single screen — no steps, no wizard. The email and phone boxes
  *  verify themselves in place, and the password fields stay locked until both show a tick.
@@ -22,23 +32,191 @@ import api, { parseError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
   Alert,
-  AuthLayout,
   Button,
   Field,
   FullPageLoader,
   IconArrow,
   IconAtSign,
+  IconCap,
   IconCheckCircle,
   IconMail,
   IconPhone,
+  IconShield,
   IconUser,
+  IconUsers,
   Input,
   PasswordInput,
   Select,
 } from '../components/Ui';
 
 /* =============================================================================================
- *  1. VERIFIED FIELD
+ *  1. MOTION + HELPERS
+ *  Same keyframes as Welcome.jsx so the two screens feel like one product. Kept local rather
+ *  than in tailwind.config, so this file stays self-contained.
+ * ============================================================================================= */
+
+const KEYFRAMES = `
+@keyframes apRise { from { opacity:0; transform:translateY(16px) } to { opacity:1; transform:none } }
+@keyframes apIn   { from { opacity:0; transform:translateY(8px) }  to { opacity:1; transform:none } }
+
+.ap-rise { opacity:0; animation:apRise .6s cubic-bezier(.22,1,.36,1) forwards }
+.ap-in   { animation:apIn .4s cubic-bezier(.22,1,.36,1) }
+
+/* A quiet scrollbar for the card body — present when needed, invisible when not. */
+.ap-scroll { scrollbar-width:thin; scrollbar-color:#cbd5e1 transparent; overscroll-behavior:contain }
+.ap-scroll::-webkit-scrollbar { width:6px }
+.ap-scroll::-webkit-scrollbar-track { background:transparent }
+.ap-scroll::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:999px }
+.ap-scroll::-webkit-scrollbar-thumb:hover { background:#94a3b8 }
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-rise,.ap-in { animation:none !important; opacity:1 !important; transform:none !important }
+}
+`;
+
+const rise = (delay = 0) => ({ animationDelay: `${delay}ms` });
+
+const PITCH = [
+  {
+    icon: IconShield,
+    title: 'Real verification',
+    text: 'A code goes to your email and your phone before the account exists.',
+  },
+  {
+    icon: IconCheckCircle,
+    title: 'Only your syllabuses',
+    text: 'Academic books appear when your plan covers that board.',
+  },
+  {
+    icon: IconUsers,
+    title: 'Groups included',
+    text: 'Buy seats, add your team, and keep your own private shelf.',
+  },
+];
+
+/* =============================================================================================
+ *  2. BACKDROP
+ * ============================================================================================= */
+
+function Backdrop() {
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="absolute -right-[14%] -top-[26%] h-[52vw] w-[52vw] rounded-full bg-gradient-to-br from-brand-100/70 to-brand-50/30" />
+      <div className="absolute right-[10%] top-[6%] h-[28vw] w-[28vw] rounded-full bg-brand-50/80" />
+      <div className="absolute -left-[12%] top-[34%] h-[26vw] w-[26vw] rounded-full bg-accent-50/60" />
+    </div>
+  );
+}
+
+/* =============================================================================================
+ *  3. SHELL
+ *  Fixed frame: top bar with the back button and brand, the pitch on the left from lg, and the
+ *  card on the right. Only `children` — the form — is allowed to scroll.
+ * ============================================================================================= */
+
+function AuthShell({ title, subtitle, footer, children }) {
+  const navigate = useNavigate();
+
+  return (
+    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-white font-sans">
+      <style>{KEYFRAMES}</style>
+      <Backdrop />
+
+      {/* ---------- top bar ---------- */}
+      <header className="ap-rise relative z-20 mx-auto flex w-full max-w-[1280px] shrink-0 items-center justify-between gap-3 px-[clamp(1rem,4vw,2.5rem)] pb-[clamp(.4rem,1.2vh,1rem)] pt-[clamp(1rem,3vh,2.25rem)]">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="group inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[clamp(.78rem,2.8vw,.9rem)] font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-brand-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+        >
+          <IconArrow className="h-4 w-4 rotate-180 transition-transform group-hover:-translate-x-0.5" />
+          Back
+        </button>
+
+        <Link to="/" className="flex items-center gap-2.5" aria-label="Lesson Plan home">
+          <span className="grid h-[clamp(32px,4.4vh,46px)] w-[clamp(32px,4.4vh,46px)] place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white shadow-lg shadow-brand-600/25">
+            <IconCap className="h-[55%] w-[55%]" />
+          </span>
+          <span className="leading-none">
+            <span className="block text-[clamp(.95rem,3.4vw,1.25rem)] font-extrabold tracking-tight text-slate-900">
+              Lesson Plan
+            </span>
+            <span className="mt-1 block text-[clamp(.46rem,1.5vw,.6rem)] font-bold uppercase tracking-[.22em] text-slate-400">
+              by SmartEdz
+            </span>
+          </span>
+        </Link>
+
+        {/* Balances the brand so it sits optically centred against the Back button. */}
+        <span aria-hidden className="w-[64px] shrink-0 sm:w-[76px]" />
+      </header>
+
+      {/* ---------- body ----------
+          h-full on the row is what makes max-h-full below mean anything: a percentage height
+          needs a definite parent, and `items-center` alone leaves the row content-sized, which
+          is why the card used to run off the bottom of the screen instead of capping. */}
+      <main className="relative z-10 flex min-h-0 flex-1 items-center justify-center px-[clamp(1rem,4vw,2.5rem)] pb-[clamp(.75rem,2.5vh,2rem)]">
+        <div className="flex h-full w-full max-w-[1180px] items-center justify-center gap-[clamp(1.5rem,4vw,3.5rem)]">
+          {/* ----- left: the pitch. Capped so it never stretches into empty space. ----- */}
+          <div className="ap-rise hidden min-w-0 max-w-[440px] flex-1 lg:block" style={rise(80)}>
+            <h1 className="text-[clamp(1.75rem,2.9vw,2.6rem)] font-extrabold leading-[1.1] tracking-tight text-slate-900">
+              Everything you teach,
+              <br />
+              on <span className="text-brand-600">one shelf</span>.
+            </h1>
+
+            <p className="mt-[clamp(.7rem,1.5vh,1.1rem)] text-[clamp(.85rem,1vw,1rem)] leading-relaxed text-slate-500">
+              Choose the syllabuses you work with and Lesson Plan filters the whole library down to the
+              books you actually need.
+            </p>
+
+            <ul className="mt-[clamp(1rem,2.6vh,1.8rem)] flex flex-col gap-[clamp(.7rem,1.8vh,1.2rem)]">
+              {PITCH.map(({ icon: Icon, title: t, text }) => (
+                <li key={t} className="flex items-start gap-3">
+                  <span className="grid h-[clamp(32px,3.6vh,42px)] w-[clamp(32px,3.6vh,42px)] shrink-0 place-items-center rounded-2xl bg-brand-50 text-brand-600">
+                    <Icon className="h-[48%] w-[48%]" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-[clamp(.85rem,.98vw,1rem)] font-bold text-slate-900">{t}</span>
+                    <span className="block text-[clamp(.75rem,.88vw,.9rem)] leading-relaxed text-slate-500">
+                      {text}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* ----- right: the card ----- */}
+          <div className="flex h-full min-h-0 w-full flex-col justify-center lg:w-auto lg:max-w-[600px] lg:flex-[1.15]">
+            <div className="ap-rise flex max-h-full min-h-0 flex-col" style={rise(160)}>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 shadow-[0_24px_60px_-24px_rgba(15,23,42,.28)] backdrop-blur">
+                <div className="shrink-0 px-[clamp(1.1rem,2.6vw,2rem)] pb-[clamp(.6rem,1.3vh,1rem)] pt-[clamp(1.1rem,2.6vh,1.9rem)]">
+                  <h2 className="text-[clamp(1.2rem,4vw,1.6rem)] font-extrabold tracking-tight text-slate-900">
+                    {title}
+                  </h2>
+                  <p className="mt-1 text-[clamp(.78rem,2.8vw,.9rem)] leading-snug text-slate-500">{subtitle}</p>
+                </div>
+
+                {/* The only scrollable region on the page — and only when it has to be. */}
+                <div className="ap-scroll min-h-0 flex-1 overflow-y-auto px-[clamp(1.1rem,2.6vw,2rem)] pb-[clamp(1.1rem,2.6vh,1.9rem)]">
+                  {children}
+                </div>
+              </div>
+
+              <p className="shrink-0 pt-[clamp(.6rem,1.6vh,1rem)] text-center text-[clamp(.76rem,2.8vw,.88rem)] text-slate-500">
+                {footer}
+              </p>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/* =============================================================================================
+ *  4. VERIFIED FIELD
  *  ---------------------------------------------------------------------------------------------
  *  One self-contained box. Type an address -> Send code -> type the code -> Verify -> tick.
  *  It tells the screen above it the result through onVerified(ticket), and locks itself once
@@ -173,7 +351,7 @@ function VerifiedField({ channel, label, placeholder, hint, value, onChange, onV
       </Field>
 
       {stage === 'sent' && (
-        <div className="animate-fade-up mt-2.5 rounded-xl bg-brand-50 p-3">
+        <div className="ap-in mt-2.5 rounded-xl bg-brand-50 p-3">
           {note && <p className="mb-2 text-xs font-medium text-brand-700">{note}</p>}
           <div className="flex gap-2">
             <input
@@ -198,7 +376,7 @@ function VerifiedField({ channel, label, placeholder, hint, value, onChange, onV
 }
 
 /* =============================================================================================
- *  2. SIGN IN                                                                        /signin
+ *  5. SIGN IN                                                                        /signin
  * ============================================================================================= */
 
 export function SignIn() {
@@ -234,7 +412,7 @@ export function SignIn() {
   if (loading) return <FullPageLoader label="Opening Lesson Plan…" />;
 
   return (
-    <AuthLayout
+    <AuthShell
       title="Welcome back"
       subtitle="Sign in with your email address or your phone number."
       footer={
@@ -246,7 +424,7 @@ export function SignIn() {
         </>
       }
     >
-      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+      <form onSubmit={submit} className="flex flex-col gap-[clamp(.6rem,1.5vh,.95rem)]" noValidate>
         {error && <Alert tone="danger">{error}</Alert>}
 
         <Field label="Email or phone" required>
@@ -280,12 +458,12 @@ export function SignIn() {
           Sign in
         </Button>
       </form>
-    </AuthLayout>
+    </AuthShell>
   );
 }
 
 /* =============================================================================================
- *  3. SIGN UP                                                                        /signup
+ *  6. SIGN UP                                                                        /signup
  * ============================================================================================= */
 
 const GENDERS = [
@@ -377,9 +555,9 @@ export function SignUp() {
   const today = new Date().toISOString().slice(0, 10);
 
   return (
-    <AuthLayout
+    <AuthShell
       title="Create your account"
-      subtitle="One screen. Verify your email and phone, set a password, and you are in."
+      subtitle="Verify your email and phone, set a password, and you are in."
       footer={
         <>
           Already have an account?{' '}
@@ -389,7 +567,7 @@ export function SignUp() {
         </>
       }
     >
-      <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+      <form onSubmit={submit} className="flex flex-col gap-[clamp(.6rem,1.5vh,.95rem)]" noValidate>
         {error && <Alert tone="danger">{error}</Alert>}
 
         {/* ----- About you ----- */}
@@ -403,7 +581,7 @@ export function SignUp() {
           />
         </Field>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-[clamp(.6rem,1.5vh,.95rem)] sm:grid-cols-2">
           <Field label="Date of birth" required>
             <Input type="date" max={today} value={form.date_of_birth} onChange={set('date_of_birth')} />
           </Field>
@@ -417,8 +595,6 @@ export function SignUp() {
             </Select>
           </Field>
         </div>
-
-        <hr className="border-slate-200" />
 
         {/* ----- Verification ----- */}
         <VerifiedField
@@ -442,15 +618,15 @@ export function SignUp() {
           onVerified={setPhoneTicket}
         />
 
-        <hr className="border-slate-200" />
-
-        {/* ----- Password, unlocked by the two ticks ----- */}
+        {/* ----- Password, unlocked by the two ticks -----
+             One compact row rather than a paragraph plus chips — same information, a third
+             of the height, which is what lets the whole form sit on one screen. */}
         {!verified ? (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-3.5">
-            <p className="text-[13px] leading-relaxed text-slate-500">
-              Verify your <b>email</b> and your <b>phone</b> above and the password boxes open up here.
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5">
+            <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-slate-500">
+              Verify both to unlock the password boxes.
             </p>
-            <div className="mt-2.5 flex gap-2">
+            <span className="flex shrink-0 gap-1.5">
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                   emailTicket ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-500'
@@ -467,10 +643,10 @@ export function SignUp() {
                 {phoneTicket ? <IconCheckCircle className="h-3 w-3" /> : <IconPhone className="h-3 w-3" />}
                 Phone
               </span>
-            </div>
+            </span>
           </div>
         ) : (
-          <div className="animate-fade-up flex flex-col gap-4">
+          <div className="ap-in flex flex-col gap-[clamp(.6rem,1.5vh,.95rem)]">
             <Alert tone="success">Both verified. Set a password and you are done.</Alert>
 
             <Field label="Password" required hint="At least 8 characters." error={passwordProblem || undefined}>
@@ -504,7 +680,7 @@ export function SignUp() {
           Create account
         </Button>
       </form>
-    </AuthLayout>
+    </AuthShell>
   );
 }
 
