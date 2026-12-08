@@ -250,9 +250,9 @@ const SHELF = [
   { c: 'bg-violet-500', t: 'Social' },
 ];
 
-/* Nothing scrolls, so the lower blocks step aside when there isn't room. On a phone the hero
-   itself fills the viewport and these never appear — which is the right call anyway. */
-const SHOW_TALL = 'hidden sm:[@media(min-height:700px)]:block';
+/* Nothing scrolls, so the lower blocks step aside when there isn't room. The strip is sized to
+   fit a phone (2x2, smaller type), so it only needs height — not width — to appear. */
+const SHOW_TALL = 'hidden [@media(min-height:620px)]:block';
 const SHOW_TALLER = 'hidden lg:[@media(min-height:980px)]:block';
 
 const tone = (t) => (t === 'accent' ? 'bg-accent-50 text-accent-500' : 'bg-brand-50 text-brand-600');
@@ -671,8 +671,10 @@ function HeroArt() {
   const { ref, layer } = useTilt();
 
   return (
-    <div ref={ref} className="relative flex min-w-0 items-center justify-center">
-      <div className="lp-rise w-full max-w-[1000px]" style={rise(220)}>
+    /* The render carries its own transparent padding, so a negative left margin at lg pulls the
+       books back toward the copy — closing a gap that is inside the artwork, not in the layout. */
+    <div ref={ref} className="relative flex min-w-0 items-center justify-center lg:-ml-[clamp(1rem,4vw,5rem)]">
+      <div className="lp-rise w-full max-w-[1100px]" style={rise(220)}>
         {/* The box is capped in BOTH directions: by width on a narrow phone, by viewport height
             on a short laptop. object-contain keeps the aspect ratio whichever one wins, so the
             art fills as much room as exists and never forces a scrollbar. */}
@@ -697,7 +699,7 @@ function HeroArt() {
               /* Two ceilings, because a phone and a 27" monitor want opposite things. On mobile
                  the copy needs the room, so the art is capped low. From lg it takes as much
                  height as the viewport can spare. Whichever limit binds, the ratio holds. */
-              className="h-auto w-auto max-h-[clamp(150px,32vh,340px)] max-w-full select-none object-contain lg:max-h-[clamp(260px,64vh,900px)]"
+              className="h-auto max-h-[clamp(120px,26vh,290px)] w-auto max-w-full select-none object-contain lg:max-h-[clamp(260px,64vh,900px)]"
               style={
                 HERO_LQIP
                   ? {
@@ -794,22 +796,31 @@ function DeviceScene() {
 function Strip() {
   return (
     <div className={`${SHOW_TALL} mx-auto w-full max-w-[1560px] px-[clamp(1rem,4vw,2.5rem)] pt-[clamp(.6rem,2vh,1.4rem)]`}>
+      {/* 2x2 and compact on a phone, one row with dividers from sm. The labels stay readable
+          rather than truncating, so the whole strip survives a 360px screen. */}
       <div
-        className="lp-rise grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl border border-brand-100/70 bg-brand-50/60 px-[clamp(1rem,2vw,2rem)] py-[clamp(.7rem,1.6vh,1.2rem)] backdrop-blur sm:grid-cols-4 sm:divide-x sm:divide-brand-200/60"
+        className="lp-rise grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-2xl border border-brand-100/70 bg-brand-50/60 px-[clamp(.7rem,2vw,2rem)] py-[clamp(.6rem,1.6vh,1.2rem)] backdrop-blur sm:grid-cols-4 sm:gap-x-6 sm:gap-y-3 sm:divide-x sm:divide-brand-200/60"
         style={rise(520)}
       >
         {STRIP.map(({ icon: Icon, title, text, tone: t }, i) => (
-          <div key={title} className={`group flex min-w-0 items-center gap-3 ${i ? 'sm:pl-[clamp(.75rem,1.6vw,2rem)]' : ''}`}>
+          <div
+            key={title}
+            className={`group flex min-w-0 items-center gap-2 sm:gap-3 ${i ? 'sm:pl-[clamp(.75rem,1.6vw,2rem)]' : ''}`}
+          >
             <span
-              className={`grid h-[clamp(28px,3.4vh,44px)] w-[clamp(28px,3.4vh,44px)] shrink-0 place-items-center rounded-xl bg-white shadow-sm transition group-hover:-translate-y-0.5 group-hover:shadow-md ${
+              className={`grid h-[clamp(24px,7vw,30px)] w-[clamp(24px,7vw,30px)] shrink-0 place-items-center rounded-lg bg-white shadow-sm transition group-hover:-translate-y-0.5 group-hover:shadow-md sm:h-[clamp(28px,3.4vh,44px)] sm:w-[clamp(28px,3.4vh,44px)] sm:rounded-xl ${
                 t === 'accent' ? 'text-accent-500' : 'text-brand-600'
               }`}
             >
               <Icon className="h-[50%] w-[50%]" />
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-[clamp(.72rem,.95vw,.95rem)] font-bold text-slate-900">{title}</span>
-              <span className="block truncate text-[clamp(.62rem,.8vw,.82rem)] text-slate-500">{text}</span>
+              <span className="block text-[clamp(.6rem,2.6vw,.72rem)] font-bold leading-tight text-slate-900 sm:truncate sm:text-[clamp(.72rem,.95vw,.95rem)]">
+                {title}
+              </span>
+              <span className="block text-[clamp(.52rem,2.2vw,.62rem)] leading-tight text-slate-500 sm:truncate sm:text-[clamp(.62rem,.8vw,.82rem)]">
+                {text}
+              </span>
             </span>
           </div>
         ))}
@@ -878,7 +889,7 @@ export default function Welcome() {
       <Navbar />
 
       <main className="relative z-10 flex min-h-0 flex-1 flex-col justify-center pb-[clamp(.75rem,2.5vh,2rem)]">
-        <section className="mx-auto grid w-full max-w-[1560px] items-center gap-x-[clamp(1rem,2.5vw,3rem)] gap-y-[clamp(.75rem,2.6vh,2rem)] px-[clamp(1rem,4vw,2.5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+        <section className="mx-auto grid w-full max-w-[1700px] items-center gap-x-[clamp(.5rem,1vw,1.25rem)] gap-y-[clamp(.75rem,2.6vh,2rem)] px-[clamp(1rem,3vw,2.25rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
           <HeroCopy goSignIn={goSignIn} goSignUp={goSignUp} />
           {HERO_ART ? <HeroArt /> : <DeviceScene />}
         </section>

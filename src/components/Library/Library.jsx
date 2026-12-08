@@ -8,11 +8,17 @@
  *    2. TaxonomyPanel .. create, rename, switch off and delete syllabuses, classes, subjects
  *    3. BookForm ....... add/edit. Academic books take syllabus + class + subject;
  *                        general books take an author instead.
- *    4. BookCard
+ *    4. Shelf UI ....... stat strip, chips, view switch, compact card, table, cover zoom
  *    5. Library ........ the screen: filters, the grid, and the "Manage lists" portal
  *
+ *  Styled to match Welcome.jsx — same brand/accent palette, same rounded-2xl surfaces, same
+ *  soft lift on hover, same staggered entrance.
+ *
+ *  Page order, top to bottom: the shelf you are on, then what is on it, then how to search it.
+ *    tabs (Universal / group)  ->  counts  ->  chips  ->  search + filters + view  ->  books
+ *
  *  Who may do what is decided by the SERVER. This file only draws what the server allows,
- *  from meta.canWrite.
+ *  from meta.canWrite / canEdit / canDelete.
  * ============================================================================================= */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,26 +26,123 @@ import api, { parseError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import Shell from '../Shell';
 import {
-  FilterChips, StatTiles, ViewToggle, IconCap, IconGrid, formatDate,
+  IconCap, IconGrid, formatDate,
   Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, IconBooks, IconCompass,
   IconExternal, IconFilter, IconGlobe, IconLayers, IconPencil, IconPlus, IconSearch,
   IconShapes, IconSparkle, IconTrash, IconUsers, IconX, IconButton, Input, Loading, Modal,
-  PillTabs, Select, Textarea, Toggle, ToastStack, cx, useToast,
+  Select, Textarea, Toggle, ToastStack, cx, useToast,
 } from '../Ui';
+
+/* =============================================================================================
+ *  0. LOCAL MOTION + ICONS
+ *  Keyframes match Welcome.jsx so the app and the landing page feel like one product.
+ * ============================================================================================= */
+
+const KEYFRAMES = `
+@keyframes libRise { from { opacity:0; transform:translateY(10px) } to { opacity:1; transform:none } }
+.lib-rise { opacity:0; animation:libRise .45s cubic-bezier(.22,1,.36,1) forwards }
+@media (prefers-reduced-motion: reduce) {
+  .lib-rise { animation:none !important; opacity:1 !important; transform:none !important }
+}
+`;
+
+const SVG = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' };
+
+const IconRows = ({ className }) => (
+  <svg viewBox="0 0 24 24" className={className} {...SVG}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+  </svg>
+);
+
+const IconZoom = ({ className }) => (
+  <svg viewBox="0 0 24 24" className={className} {...SVG}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20l-3.5-3.5M11 8.5v5M8.5 11h5" />
+  </svg>
+);
+
+/* The group shelf is labelled "Group" everywhere rather than by its own name. One short, stable
+   word reads better in a tab than "uday's school", and it never overflows. */
+const GROUP_LABEL = 'Group';
+
+/* Soft blobs behind the page, same palette as the landing screen. */
+function Backdrop() {
+  return (
+    <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+      <div className="absolute -right-[12%] -top-[18%] h-[42vw] w-[42vw] rounded-full bg-gradient-to-br from-brand-100/50 to-brand-50/20" />
+      <div className="absolute -left-[10%] top-[42%] h-[30vw] w-[30vw] rounded-full bg-accent-50/50" />
+      <div className="absolute bottom-[4%] right-[8%] h-[22vw] w-[22vw] rounded-full bg-brand-50/60" />
+    </div>
+  );
+}
+
+/* Page buttons, styled like the landing page: brand fill, soft shadow, a small lift on hover.
+   Local so the shared Button in Ui.jsx keeps working the same way on every other screen. */
+const BTN_BASE =
+  'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold transition duration-200 active:scale-[.97] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:pointer-events-none disabled:opacity-50';
+
+const BTN_VARIANT = {
+  primary: 'bg-brand-600 text-white shadow-md shadow-brand-600/25 outline-brand-600 hover:-translate-y-0.5 hover:bg-brand-700 hover:shadow-lg hover:shadow-brand-600/30',
+  outline: 'border border-slate-200 bg-white text-slate-700 shadow-sm outline-brand-600 hover:-translate-y-0.5 hover:border-brand-300 hover:text-brand-700 hover:shadow-md',
+  soft: 'border border-brand-200 bg-brand-50 text-brand-700 outline-brand-600 hover:-translate-y-0.5 hover:bg-brand-100 hover:shadow-sm',
+};
+
+function Btn({ variant = 'primary', icon: Icon, children, className, ...rest }) {
+  return (
+    <button type="button" className={cx(BTN_BASE, BTN_VARIANT[variant], 'px-3 py-2.5 sm:px-3.5', className)} {...rest}>
+      {Icon && <Icon className="h-4 w-4" />}
+      {children}
+    </button>
+  );
+}
+
+/* Tab bar. The selected tab is a bright brand gradient with a coloured shadow — the old dark
+   navy pill read as "a button" rather than "the one you are on", which is the whole job here. */
+function Tabs({ tabs, value, onChange, className }) {
+  return (
+    <div className={cx('inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm', className)}>
+      {tabs.map(({ key, label, icon: Icon, count }) => {
+        const active = value === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onChange(key)}
+            aria-pressed={active}
+            className={cx(
+              'inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-[13px] font-bold transition duration-200 sm:flex-none',
+              active
+                ? 'bg-gradient-to-r from-brand-500 to-brand-600 text-white shadow-md shadow-brand-600/30'
+                : 'text-slate-500 hover:bg-slate-50 hover:text-brand-700'
+            )}
+          >
+            {Icon && <Icon className="h-4 w-4" />}
+            {label}
+            {count !== undefined && (
+              <span className={cx('rounded-full px-1.5 text-[10px] font-bold', active ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-500')}>
+                {count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /* =============================================================================================
  *  1. SCOPE TABS
  * ============================================================================================= */
 
-export function ScopeTabs({ available = ['universal'], value, onChange, groupName }) {
+export function ScopeTabs({ available = ['universal'], value, onChange }) {
   /* One shelf means there is nothing to switch between — draw nothing at all. */
   if (!available || available.length < 2) return null;
 
   return (
-    <PillTabs
+    <Tabs
       tabs={[
         { key: 'universal', label: 'Universal', icon: IconGlobe },
-        { key: 'group', label: groupName || 'My group', icon: IconUsers },
+        { key: 'group', label: GROUP_LABEL, icon: IconUsers },
       ].filter((t) => available.includes(t.key))}
       value={value}
       onChange={onChange}
@@ -167,7 +270,7 @@ export function TaxonomyPanel({ type, scope, canWrite, onChanged, toast }) {
         <div className="p-4 sm:p-5">
           <ul className="flex flex-col gap-2">
             {items.map((row) => (
-              <li key={row.id} className={cx('flex items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3', !row.is_active && 'bg-slate-50')}>
+              <li key={row.id} className={cx('flex items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3 transition hover:border-brand-200 hover:bg-brand-50/40', !row.is_active && 'bg-slate-50')}>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2">
                     <span className={cx('truncate text-sm font-bold', row.is_active ? 'text-slate-900' : 'text-slate-400 line-through')}>
@@ -445,69 +548,267 @@ export function BookForm({ open, onClose, book, meta, scope, onSaved, toast }) {
 }
 
 /* =============================================================================================
- *  4. BOOK CARD
+ *  4. SHELF UI
  * ============================================================================================= */
 
-function BookCard({ book, index, onOpen }) {
+/* ----- 4.1 Stat strip. Same treatment as the four-up strip on the landing page. ----- */
+
+function StatStrip({ stats }) {
+  return (
+    <div className="lib-rise mb-4 grid grid-cols-3 gap-x-2 gap-y-2 rounded-2xl border border-brand-100/70 bg-brand-50/60 px-3 py-2.5 backdrop-blur sm:gap-x-5 sm:divide-x sm:divide-brand-200/60 sm:px-5 sm:py-3">
+      {stats.map(({ label, value, icon: Icon, tone }, i) => (
+        <div key={label} className={cx('flex min-w-0 items-center gap-2 sm:gap-3', i && 'sm:pl-5')}>
+          <span className={cx('grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white shadow-sm sm:h-10 sm:w-10 sm:rounded-xl',
+            tone === 'accent' ? 'text-accent-500' : tone === 'info' ? 'text-indigo-500' : 'text-brand-600')}>
+            <Icon className="h-[45%] w-[45%]" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-base font-extrabold leading-none text-slate-900 sm:text-xl">{value}</span>
+            <span className="mt-1 block truncate text-[10px] font-bold uppercase tracking-wider text-slate-500 sm:text-[11px]">{label}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ----- 4.2 Chips + view switch ----- */
+
+function Chips({ value, onChange, chips }) {
+  return (
+    <div className="flex min-w-0 flex-wrap gap-1.5 sm:gap-2">
+      {chips.map(({ key, label, icon: Icon, count }) => {
+        const active = value === key;
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onChange(key)}
+            className={cx(
+              'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition duration-200 sm:px-3.5 sm:text-[13px]',
+              active
+                ? 'border-transparent bg-gradient-to-r from-brand-500 to-brand-600 text-white shadow-md shadow-brand-600/30 ring-2 ring-brand-200'
+                : 'border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700'
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+            {count !== undefined && (
+              <span className={cx('rounded-full px-1.5 text-[10px] font-bold', active ? 'bg-white/25 text-white' : 'bg-slate-100 text-slate-500')}>
+                {count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ViewSwitch({ value, onChange }) {
+  return (
+    <div className="flex shrink-0 rounded-xl border border-slate-200 bg-white p-1">
+      {[['grid', IconGrid, 'Grid view'], ['list', IconRows, 'Table view']].map(([key, Icon, label]) => (
+        <button
+          key={key}
+          type="button"
+          aria-label={label}
+          aria-pressed={value === key}
+          onClick={() => onChange(key)}
+          className={cx('grid h-8 w-8 place-items-center rounded-lg transition duration-200',
+            value === key
+              ? 'bg-gradient-to-r from-brand-500 to-brand-600 text-white shadow-md shadow-brand-600/30'
+              : 'text-slate-400 hover:bg-slate-50 hover:text-brand-600')}
+        >
+          <Icon className="h-4 w-4" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ----- 4.3 Cover, shared by the card, the table and the zoom ----- */
+
+function Cover({ book, className, imgClass, fit = 'cover' }) {
+  const general = book.book_type === 'general';
+  return (
+    <div className={cx('relative overflow-hidden bg-ink-50', className)}>
+      {book.cover_url ? (
+        <img
+          src={book.cover_url}
+          alt=""
+          loading="lazy"
+          /* absolute + inset-0 pins the picture to the box. Set as a normal in-flow image it
+             renders at its NATURAL height — a 1200px cover then spills out and hides the
+             title underneath, which is exactly what used to happen here.
+             fit="contain" shrinks a tall portrait cover to fit a short box whole, instead of
+             cropping it — which is what lets the card be short without losing the artwork. */
+          className={cx('absolute inset-0 h-full w-full', fit === 'contain' ? 'object-contain' : 'object-cover', imgClass)}
+          onError={(e) => { e.currentTarget.style.display = 'none'; }}
+        />
+      ) : (
+        <span className={cx('grid h-full w-full place-items-center',
+          general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
+          <IconBooks className={cx('h-1/3 w-1/3', general ? 'text-accent-600' : 'text-brand-600')} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+/* ----- 4.4 Compact card. Six to a row on a desktop, so everything inside is small by design. */
+
+function BookCard({ book, index, onOpen, delay }) {
   const general = book.book_type === 'general';
   const meta = general
     ? [book.author, book.publisher].filter(Boolean).join(' · ')
     : [book.syllabus_name, book.class_name, book.subject_name].filter(Boolean).join(' · ');
 
-  /* The whole card is the button. Clicking anywhere on it opens the full record — the cover,
-     every field, the description and the Open link — instead of cramming all of that onto a
-     tile the size of a playing card. */
+  /* The whole card is the button. Clicking anywhere opens the full record — the cover, every
+     field, the description and the Open link — instead of cramming that onto a tile. */
   return (
     <button
       type="button"
       onClick={() => onOpen(book)}
-      className="group flex w-full flex-col overflow-hidden rounded-2xl border border-ink-100 bg-white text-left shadow-card transition hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-lift"
+      style={{ animationDelay: `${delay}ms` }}
+      className="lib-rise group flex w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm transition duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-lg hover:shadow-brand-600/10"
     >
-      <div className="relative aspect-[3/4] w-full shrink-0 overflow-hidden bg-ink-50">
-        {book.cover_url ? (
-          <img
-            src={book.cover_url}
-            alt=""
-            loading="lazy"
-            /* absolute + inset-0 pins the picture to the box. Set as a normal in-flow image it
-               renders at its NATURAL height — a 1200px cover then spills out and hides the
-               title and buttons underneath, which is exactly what used to happen here. */
-            className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-          />
-        ) : (
-          <span className={cx('grid h-full w-full place-items-center', general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
-            <IconBooks className={cx('h-10 w-10', general ? 'text-accent-600' : 'text-brand-600')} />
-          </span>
-        )}
+      {/* A short 4:3 panel with the whole cover scaled down inside it. A 3:4 box showed the
+          cover full-bleed but made every card ~80px taller for no extra information. */}
+      <div className="relative">
+        <Cover
+          book={book}
+          fit="contain"
+          className="aspect-[4/3] w-full bg-gradient-to-br from-slate-50 to-brand-50/70"
+          imgClass="p-1.5 transition duration-300 group-hover:scale-[1.06]"
+        />
 
         {index !== undefined && (
-          <span className="absolute left-2.5 top-2.5 rounded-lg bg-ink-900/70 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-sm">
-            #{index + 1}
+          <span className="absolute left-1.5 top-1.5 rounded-md bg-ink-900/70 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+            {index + 1}
           </span>
         )}
         {!book.is_active && (
-          <span className="absolute right-2.5 top-2.5"><Badge tone="neutral">Hidden</Badge></span>
+          <span className="absolute right-1.5 top-1.5 rounded-md bg-slate-900/70 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white">
+            Hidden
+          </span>
         )}
+        <span className={cx('absolute bottom-1.5 right-1.5 rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide shadow-sm',
+          general ? 'bg-accent-500 text-white' : 'bg-brand-600 text-white')}>
+          {general ? 'General' : 'Academic'}
+        </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-1 p-3.5">
-        <h3 className="line-clamp-2 text-sm font-bold uppercase leading-snug tracking-wide text-ink-900">
-          {book.title}
-        </h3>
-        {meta && <p className="line-clamp-2 text-xs leading-relaxed text-ink-500">{meta}</p>}
-        <p className="mt-auto pt-2 text-[11px] text-ink-400">
-          {book.language || (general ? 'General reading' : 'Academic')}
+      <div className="flex flex-1 flex-col gap-0.5 border-t border-slate-100 p-2 sm:p-2.5">
+        <h3 className="line-clamp-2 text-[11.5px] font-bold leading-snug text-ink-900 sm:text-[12px]">{book.title}</h3>
+        {meta && <p className="line-clamp-1 text-[10px] leading-relaxed text-ink-500">{meta}</p>}
+        <p className="mt-auto pt-1 text-[9px] font-medium uppercase tracking-wide text-ink-400">
+          {book.language || (general ? 'Reading' : 'Academic')}
           {book.edition_year ? ` · ${book.edition_year}` : ''}
-          {book.scope === 'group' ? ' · Group shelf' : ''}
         </p>
       </div>
     </button>
   );
 }
 
+/* ----- 4.5 Table view. Columns drop away as the screen narrows rather than scrolling off. */
+
+function BookTable({ books, onOpen, onZoom }) {
+  const TH = 'px-3 py-2.5 text-left text-[10.5px] font-bold uppercase tracking-wider text-slate-500';
+  const TD = 'px-3 py-2.5 align-middle';
+
+  return (
+    <div className="lib-rise overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <table className="w-full border-collapse">
+        <thead className="border-b border-slate-200 bg-slate-50/80">
+          <tr>
+            <th className={cx(TH, 'w-10 text-center')}>#</th>
+            <th className={cx(TH, 'w-16')}>Cover</th>
+            <th className={TH}>Book</th>
+            <th className={cx(TH, 'hidden w-28 sm:table-cell')}>Kind</th>
+            <th className={cx(TH, 'hidden lg:table-cell')}>Where it sits</th>
+            <th className={cx(TH, 'hidden w-28 xl:table-cell')}>Language</th>
+            <th className={cx(TH, 'hidden w-28 xl:table-cell')}>Added</th>
+            <th className={cx(TH, 'w-10')}><span className="sr-only">Open</span></th>
+          </tr>
+        </thead>
+
+        <tbody className="divide-y divide-slate-100">
+          {books.map((book, i) => {
+            const general = book.book_type === 'general';
+            const where = general
+              ? [book.author, book.publisher].filter(Boolean).join(' · ')
+              : [book.syllabus_name, book.class_name, book.subject_name].filter(Boolean).join(' · ');
+
+            return (
+              <tr
+                key={book.id}
+                onClick={() => onOpen(book)}
+                className="cursor-pointer transition hover:bg-brand-50/50"
+              >
+                <td className={cx(TD, 'text-center text-xs font-bold text-slate-400')}>{i + 1}</td>
+
+                <td className={TD}>
+                  {/* Its own button, so a click on the thumbnail zooms instead of opening the
+                      record. stopPropagation keeps it from reaching the row underneath. */}
+                  <button
+                    type="button"
+                    aria-label={`Zoom the cover of ${book.title}`}
+                    onClick={(e) => { e.stopPropagation(); onZoom(book); }}
+                    className="group/zoom relative block h-14 w-10 overflow-hidden rounded-md border border-slate-200 transition hover:border-brand-400 hover:shadow-md"
+                  >
+                    <Cover book={book} className="h-full w-full" />
+                    <span className="absolute inset-0 grid place-items-center bg-ink-900/55 opacity-0 transition group-hover/zoom:opacity-100">
+                      <IconZoom className="h-4 w-4 text-white" />
+                    </span>
+                  </button>
+                </td>
+
+                <td className={cx(TD, 'min-w-0')}>
+                  <p className="line-clamp-2 text-[13px] font-bold leading-snug text-ink-900">{book.title}</p>
+                  <p className="mt-0.5 line-clamp-1 text-[11px] text-ink-500 lg:hidden">{where}</p>
+                  {!book.is_active && <span className="mt-1 inline-block"><Badge tone="neutral">Hidden</Badge></span>}
+                </td>
+
+                <td className={cx(TD, 'hidden sm:table-cell')}>
+                  <Badge tone={general ? 'accent' : 'primary'}>{general ? 'General' : 'Academic'}</Badge>
+                </td>
+
+                <td className={cx(TD, 'hidden text-[12px] text-ink-600 lg:table-cell')}>{where || '—'}</td>
+                <td className={cx(TD, 'hidden text-[12px] text-ink-600 xl:table-cell')}>{book.language || '—'}</td>
+                <td className={cx(TD, 'hidden whitespace-nowrap text-[12px] text-ink-500 xl:table-cell')}>
+                  {book.created_at ? formatDate(book.created_at) : '—'}
+                </td>
+
+                <td className={cx(TD, 'text-right')}>
+                  <span className="inline-grid h-7 w-7 place-items-center rounded-lg text-slate-300 transition group-hover:text-brand-600">
+                    <IconExternal className="h-3.5 w-3.5" />
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ----- 4.6 Cover zoom ----- */
+
+function CoverZoom({ book, onClose }) {
+  if (!book) return null;
+  return (
+    <Modal open onClose={onClose} size="md" title={book.title} subtitle="Cover">
+      <div className="flex justify-center">
+        <Cover book={book} className="aspect-[3/4] w-full max-w-[380px] rounded-xl border border-slate-200" />
+      </div>
+    </Modal>
+  );
+}
+
 /* ---------------------------------------------------------------------------------------------
- *  THE FULL RECORD — everything about one book, including the description and the Open link.
+ *  4.7 THE FULL RECORD — everything about one book, including the description and the Open link.
  *  Edit and Delete live here too, so the tiles stay clean and nobody deletes a book by
  *  mis-clicking a small bin icon on a grid.
  * ------------------------------------------------------------------------------------------ */
@@ -528,20 +829,7 @@ function BookDetail({ book, canEdit, canDelete, onClose, onEdit, onDelete }) {
   return (
     <Modal open onClose={onClose} title={book.title} size="lg">
       <div className="grid gap-5 sm:grid-cols-[11rem_1fr]">
-        <div className="relative mx-auto aspect-[3/4] w-40 overflow-hidden rounded-xl border border-ink-100 bg-ink-50 sm:mx-0 sm:w-full">
-          {book.cover_url ? (
-            <img
-              src={book.cover_url}
-              alt=""
-              className="absolute inset-0 h-full w-full object-cover"
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
-          ) : (
-            <span className={cx('grid h-full w-full place-items-center', general ? 'bg-gradient-to-br from-accent-50 to-accent-200' : 'bg-gradient-to-br from-brand-50 to-brand-200')}>
-              <IconBooks className={cx('h-10 w-10', general ? 'text-accent-600' : 'text-brand-600')} />
-            </span>
-          )}
-        </div>
+        <Cover book={book} className="mx-auto aspect-[3/4] w-40 rounded-xl border border-ink-100 sm:mx-0 sm:w-full" />
 
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap gap-2">
@@ -613,8 +901,10 @@ export default function Library() {
   const [view, setView] = useState('books');          // books | manage
   const [cardView, setCardView] = useState('grid');   // grid | list
   const [viewing, setViewing] = useState(null);       // the book whose full record is open
+  const [zooming, setZooming] = useState(null);       // the book whose cover is enlarged
   const [meta, setMeta] = useState(null);
-  const [books, setBooks] = useState(null);
+  const [books, setBooks] = useState(null);       // the FILTERED list — what the grid shows
+  const [allBooks, setAllBooks] = useState(null); // the whole shelf — what the counts show
   const [error, setError] = useState('');
 
   const [filters, setFilters] = useState(NO_FILTERS);
@@ -655,8 +945,24 @@ export default function Library() {
     }
   }, [scope, filters]);
 
+  /* A second, UNFILTERED read of the same shelf. The counts have to describe the shelf, not the
+     current filter — otherwise clicking "Academic" rewrote Total books to 1 and General to 0,
+     which made the chips useless exactly when you needed them to say what else was there. It
+     only re-runs when the shelf changes, so filtering and typing cost nothing extra. */
+  const loadCounts = useCallback(async () => {
+    try {
+      const { data } = await api.get('/api/library/books', { params: { scope } });
+      setAllBooks(data.books);
+    } catch {
+      setAllBooks([]);
+    }
+  }, [scope]);
+
   useEffect(() => { loadMeta(); }, [loadMeta]);
   useEffect(() => { loadBooks(); }, [loadBooks]);
+  useEffect(() => { loadCounts(); }, [loadCounts]);
+
+  const refresh = useCallback(() => { loadBooks(); loadCounts(); }, [loadBooks, loadCounts]);
 
   /* Switching shelf clears the filters — the lists are different on each one. */
   function changeScope(next) {
@@ -669,7 +975,7 @@ export default function Library() {
     try {
       await api.delete(`/api/library/books/${removing.id}`);
       setRemoving(null);
-      await loadBooks();
+      refresh();
       toast.ok('Book removed.');
     } catch (err) {
       setRemoving(null);
@@ -680,45 +986,65 @@ export default function Library() {
   }
 
   const activeFilters = Object.values(filters).filter(Boolean).length;
-  const academicCount = (books || []).filter((b) => b.book_type === 'academic').length;
-  const generalCount = (books || []).filter((b) => b.book_type === 'general').length;
 
-  const viewTabs = useMemo(() => {
-    const tabs = [{ key: 'books', label: 'Books', icon: IconBooks, count: books?.length }];
-    if (canWrite) tabs.push({ key: 'manage', label: 'Manage lists', icon: IconFilter });
-    return tabs;
-  }, [books, canWrite]);
+  /* Always from the whole shelf, never from the filtered list. */
+  const totalCount = allBooks?.length;
+  const academicCount = (allBooks || []).filter((b) => b.book_type === 'academic').length;
+  const generalCount = (allBooks || []).filter((b) => b.book_type === 'general').length;
+
+  /* Manage lists only exists on a shelf you can write to. On Universal a group owner is a
+     reader, so there is one tab left — and a tab bar with one tab is just a label. Hide it. */
+  const viewTabs = useMemo(
+    () =>
+      canWrite
+        ? [
+            { key: 'books', label: 'Books', icon: IconBooks, count: totalCount },
+            { key: 'manage', label: 'Manage lists', icon: IconFilter },
+          ]
+        : [],
+    [totalCount, canWrite]
+  );
+
+  /* Switching to a shelf without a Manage tab must not strand you on the hidden one. */
+  useEffect(() => {
+    if (!canWrite && view !== 'books') setView('books');
+  }, [canWrite, view]);
 
   return (
     <Shell
       title="Library"
       titleIcon={IconBooks}
       subtitle={scope === 'group'
-        ? `${auth.group?.name || 'Your group'} — private to your group`
+        ? `${auth.group?.name || GROUP_LABEL} — private to your group`
         : 'Universal shelf — shared across Lesson Plan'}
     >
+      <style>{KEYFRAMES}</style>
       <ToastStack toast={toast} />
+      <div className="relative z-0">
+      <Backdrop />
 
       {error && <Alert tone="danger" className="mb-4" onClose={() => setError('')}>{error}</Alert>}
 
-      <StatTiles
-        stats={[
-          { label: 'Total books', value: books?.length ?? '—', icon: IconBooks },
-          { label: 'Academic', value: books ? academicCount : '—', icon: IconCap, tone: 'info' },
-          { label: 'General', value: books ? generalCount : '—', icon: IconLayers, tone: 'accent' },
-        ]}
-      />
-
-      {/* ----- Tabs: the shelf, then what to do on it. Both INSIDE the page. ----- */}
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* ----- Which shelf, and what to do on it. Tabs FIRST — the counts below belong to
+              whichever shelf is selected, so they have to read as its children. ----- */}
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <ScopeTabs
           available={meta?.availableScopes || auth.availableScopes}
           value={scope}
           onChange={changeScope}
-          groupName={auth.group?.name}
         />
-        <PillTabs tabs={viewTabs} value={view} onChange={setView} className="w-full sm:w-auto" />
+        {viewTabs.length > 1 && (
+          <Tabs tabs={viewTabs} value={view} onChange={setView} className="w-full sm:w-auto" />
+        )}
       </div>
+
+      <StatStrip
+        stats={[
+          { label: 'Total books', value: totalCount ?? '—', icon: IconBooks },
+          { label: 'Academic', value: allBooks ? academicCount : '—', icon: IconCap, tone: 'info' },
+          { label: 'General', value: allBooks ? generalCount : '—', icon: IconLayers, tone: 'accent' },
+        ]}
+      />
 
       {/* A group owner can add books, but only to their OWN shelf. On the universal tab they
           are a reader, so the Add / edit / delete buttons are gone — this line says why, and
@@ -732,7 +1058,7 @@ export default function Library() {
             className="font-semibold text-brand-700 underline underline-offset-2"
             onClick={() => changeScope(meta.writeScope)}
           >
-            Switch to {auth.group?.name || 'your shelf'}
+            Switch to {auth.group?.name || GROUP_LABEL}
           </button>
         </Alert>
       )}
@@ -755,7 +1081,7 @@ export default function Library() {
                 scope={scope}
                 canWrite={canWrite}
                 toast={toast}
-                onChanged={() => { loadMeta(); loadBooks(); }}
+                onChanged={() => { loadMeta(); refresh(); }}
               />
             ))}
           </div>
@@ -763,98 +1089,99 @@ export default function Library() {
       ) : (
         /* ----------------- THE BOOKS ----------------- */
         <>
-          <Card padded={false} className="mb-5">
-            <div className="flex flex-col gap-3 p-4 sm:p-5">
-              <div className="flex gap-2">
-                <div className="min-w-0 flex-1">
-                  <Input
-                    icon={IconSearch}
-                    placeholder="Search by title, author or publisher"
-                    value={filters.q}
-                    onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
-                  />
-                </div>
-                <Button
+          <div className="lib-rise mb-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+            {/* Chips first: they say WHICH list you are looking at. Everything under them is
+                how to narrow that list, which is why the search row sits below. */}
+            <Chips
+              value={filters.book_type || 'all'}
+              onChange={(k) => setFilters((f) => ({ ...f, book_type: k === 'all' ? '' : k }))}
+              chips={[
+                { key: 'all', label: 'All books', icon: IconGrid, count: totalCount ?? 0 },
+                { key: 'academic', label: 'Academic', icon: IconCap, count: academicCount },
+                { key: 'general', label: 'General', icon: IconLayers, count: generalCount },
+              ]}
+            />
+
+            {/* One row from sm up. On a phone the search takes its own line (basis-full) and
+                the controls sit beneath it, rather than four things fighting over 320px. */}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="min-w-0 flex-1 basis-full sm:basis-0">
+                <Input
+                  icon={IconSearch}
+                  placeholder="Search by title, author or publisher"
+                  value={filters.q}
+                  onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))}
+                />
+              </div>
+
+              <div className="flex flex-1 items-center gap-2 sm:flex-none">
+                <Btn
                   variant={showFilters || activeFilters ? 'soft' : 'outline'}
                   icon={IconFilter}
-                  className="shrink-0"
                   onClick={() => setShowFilters((v) => !v)}
                 >
-                  <span className="hidden sm:inline">Filters</span>
+                  <span className="hidden md:inline">Filters</span>
                   {activeFilters > 0 && (
                     <span className="rounded-full bg-brand-500 px-1.5 text-[10px] font-bold text-white">{activeFilters}</span>
                   )}
-                </Button>
+                </Btn>
+
+                <ViewSwitch value={cardView} onChange={setCardView} />
+
                 {/* The one place to add a book. It used to be in the header bar AND a tile in
                     the grid; three doors to one room is two too many. */}
                 {canWrite && (
-                  <Button icon={IconPlus} className="shrink-0" onClick={() => { setEditing(null); setFormOpen(true); }}>
-                    <span className="hidden sm:inline">Add book</span>
-                  </Button>
-                )}
-              </div>
-
-              {showFilters && (
-                <div className="animate-fade-up grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="Kind">
-                    <Select value={filters.book_type} onChange={(e) => setFilters((f) => ({ ...f, book_type: e.target.value }))}>
-                      <option value="">All books</option>
-                      <option value="academic">Academic</option>
-                      <option value="general">General</option>
-                    </Select>
-                  </Field>
-                  <Field label="Syllabus">
-                    <Select value={filters.syllabus_id} onChange={(e) => setFilters((f) => ({ ...f, syllabus_id: e.target.value }))}>
-                      <option value="">Any</option>
-                      {meta.syllabuses.map((s) => <option key={s.id} value={s.id}>{s.code || s.name}</option>)}
-                    </Select>
-                  </Field>
-                  <Field label="Class">
-                    <Select value={filters.class_id} onChange={(e) => setFilters((f) => ({ ...f, class_id: e.target.value }))}>
-                      <option value="">Any</option>
-                      {meta.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </Select>
-                  </Field>
-                  <Field label="Subject">
-                    <Select value={filters.subject_id} onChange={(e) => setFilters((f) => ({ ...f, subject_id: e.target.value }))}>
-                      <option value="">Any</option>
-                      {meta.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </Select>
-                  </Field>
-                </div>
-              )}
-
-              {/* Chips do the narrowing that the "Kind" dropdown in Filters also does, and both
-                  write to the same piece of state — so picking Academic here ticks Academic
-                  there. Two controls that disagree about the same list is worse than one. */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <FilterChips
-                  value={filters.book_type || 'all'}
-                  onChange={(k) => setFilters((f) => ({ ...f, book_type: k === 'all' ? '' : k }))}
-                  chips={[
-                    { key: 'all', label: 'All books', icon: IconGrid, count: (books || []).length },
-                    { key: 'academic', label: 'Academic', icon: IconCap, count: academicCount },
-                    { key: 'general', label: 'General', icon: IconLayers, count: generalCount },
-                  ]}
-                />
-                <ViewToggle value={cardView} onChange={setCardView} />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-500">
-                {scope === 'universal' && !auth.isStaff && (
-                  <span>
-                    Filtered to your plan:{' '}
-                    <b className="text-slate-800">{auth.syllabuses.map((s) => s.code).join(', ') || 'no syllabus yet'}</b>
-                  </span>
-                )}
-                {activeFilters > 0 && (
-                  <button type="button" onClick={() => setFilters(NO_FILTERS)} className="ml-auto inline-flex items-center gap-1 font-bold text-brand-600">
-                    <IconX className="h-3 w-3" /> Clear filters
-                  </button>
+                  <Btn icon={IconPlus} className="ml-auto sm:ml-0" onClick={() => { setEditing(null); setFormOpen(true); }}>
+                    <span className="hidden md:inline">Add book</span>
+                  </Btn>
                 )}
               </div>
             </div>
-          </Card>
+
+            {showFilters && (
+              <div className="animate-fade-up mt-3 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Field label="Kind">
+                  <Select value={filters.book_type} onChange={(e) => setFilters((f) => ({ ...f, book_type: e.target.value }))}>
+                    <option value="">All books</option>
+                    <option value="academic">Academic</option>
+                    <option value="general">General</option>
+                  </Select>
+                </Field>
+                <Field label="Syllabus">
+                  <Select value={filters.syllabus_id} onChange={(e) => setFilters((f) => ({ ...f, syllabus_id: e.target.value }))}>
+                    <option value="">Any</option>
+                    {meta.syllabuses.map((s) => <option key={s.id} value={s.id}>{s.code || s.name}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Class">
+                  <Select value={filters.class_id} onChange={(e) => setFilters((f) => ({ ...f, class_id: e.target.value }))}>
+                    <option value="">Any</option>
+                    {meta.classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Subject">
+                  <Select value={filters.subject_id} onChange={(e) => setFilters((f) => ({ ...f, subject_id: e.target.value }))}>
+                    <option value="">Any</option>
+                    {meta.subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </Select>
+                </Field>
+              </div>
+            )}
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+              {scope === 'universal' && !auth.isStaff && (
+                <span>
+                  Filtered to your plan:{' '}
+                  <b className="text-slate-800">{auth.syllabuses.map((s) => s.code).join(', ') || 'no syllabus yet'}</b>
+                </span>
+              )}
+              {activeFilters > 0 && (
+                <button type="button" onClick={() => setFilters(NO_FILTERS)} className="ml-auto inline-flex items-center gap-1 font-bold text-brand-600">
+                  <IconX className="h-3 w-3" /> Clear filters
+                </button>
+              )}
+            </div>
+          </div>
 
           {books === null ? (
             <Loading label="Fetching books…" />
@@ -865,8 +1192,8 @@ export default function Library() {
                 title={activeFilters ? 'Nothing matches those filters' : 'No books on this shelf yet'}
                 action={
                   activeFilters
-                    ? <Button variant="outline" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
-                    : canWrite && <Button icon={IconPlus} onClick={() => { setEditing(null); setFormOpen(true); }}>Add the first book</Button>
+                    ? <Btn variant="outline" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Btn>
+                    : canWrite && <Btn icon={IconPlus} onClick={() => { setEditing(null); setFormOpen(true); }}>Add the first book</Btn>
                 }
               >
                 {!activeFilters && scope === 'universal' && !auth.isStaff
@@ -874,12 +1201,12 @@ export default function Library() {
                   : undefined}
               </EmptyState>
             </Card>
+          ) : cardView === 'list' ? (
+            <BookTable books={books} onOpen={setViewing} onZoom={setZooming} />
           ) : (
-            <div className={cardView === 'list'
-              ? 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3'
-              : 'grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6'}>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {books.map((b, i) => (
-                <BookCard key={b.id} book={b} index={i} onOpen={setViewing} />
+                <BookCard key={b.id} book={b} index={i} onOpen={setViewing} delay={Math.min(i, 12) * 35} />
               ))}
             </div>
           )}
@@ -895,6 +1222,8 @@ export default function Library() {
         onDelete={(book) => { setViewing(null); setRemoving(book); }}
       />
 
+      <CoverZoom book={zooming} onClose={() => setZooming(null)} />
+
       {meta && (
         <BookForm
           open={formOpen}
@@ -903,7 +1232,7 @@ export default function Library() {
           meta={meta}
           scope={scope}
           toast={toast}
-          onSaved={loadBooks}
+          onSaved={refresh}
         />
       )}
 
@@ -915,6 +1244,7 @@ export default function Library() {
         title={`Delete "${removing?.title}"?`}
         message="This cannot be undone. To hide it from readers instead, edit the book and switch off 'Visible to readers'."
       />
+      </div>
     </Shell>
   );
 }

@@ -471,7 +471,6 @@ const GENDERS = [
   ['male', 'Male'],
   ['female', 'Female'],
   ['other', 'Other'],
-  ['prefer_not_to_say', 'Prefer not to say'],
 ];
 
 export function SignUp() {
