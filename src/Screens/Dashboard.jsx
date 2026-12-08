@@ -51,7 +51,6 @@ function OwnerDashboard() {
       title="Overview"
       titleIcon={IconGrid}
       subtitle="How Lesson Plan is doing."
-      actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
       {error && <Alert tone="danger" className="mb-5">{error}</Alert>}
       {!data && !error && <Loading label="Counting things up…" />}
@@ -171,7 +170,6 @@ function IndividualDashboard() {
     <Shell
       title={greeting(user?.full_name)}
       subtitle={subscription ? `${subscription.plan_name} · ${subscription.cycle_label}` : 'No plan yet'}
-      actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
       <StatTiles
         stats={[
@@ -184,7 +182,7 @@ function IndividualDashboard() {
       {!hasActivePlan && (
         <Alert tone="warning" title="You have no active plan" className="mb-5">
           Pick a plan and choose your syllabuses — the library fills up as soon as you do.{' '}
-          <Link to="/plans" className="font-bold underline">Choose a plan</Link>
+          <Link to="/settings?tab=billing" className="font-bold underline">Choose a plan</Link>
         </Alert>
       )}
 
@@ -234,7 +232,6 @@ function GroupDashboard() {
     <Shell
       title={greeting(user?.full_name)}
       subtitle={group ? `${group.name} · ${subscription?.plan_name || 'no plan'}` : 'Your group'}
-      actions={<Button icon={IconBooks} onClick={() => navigate('/library')}>Open the library</Button>}
     >
       <StatTiles
         stats={[
@@ -262,7 +259,7 @@ function GroupDashboard() {
             icon={IconUsers}
             padded={false}
             actions={
-              <Button size="sm" variant="outline" iconRight={IconArrow} onClick={() => navigate('/group')}>
+              <Button size="sm" variant="outline" iconRight={IconArrow} onClick={() => navigate('/settings?tab=group')}>
                 {isGroupOwner ? 'Manage' : 'See all'}
               </Button>
             }
@@ -310,7 +307,7 @@ function GroupDashboard() {
               </p>
             )}
             {isGroupOwner && (
-              <Button variant="soft" className="mt-4 w-full" iconRight={IconArrow} onClick={() => navigate('/group')}>
+              <Button variant="soft" className="mt-4 w-full" iconRight={IconArrow} onClick={() => navigate('/settings?tab=group')}>
                 Manage the group
               </Button>
             )}
@@ -319,7 +316,7 @@ function GroupDashboard() {
           <PlanCard
             subscription={subscription}
             syllabuses={syllabuses}
-            onChange={isGroupOwner ? () => navigate('/plans') : null}
+            onChange={isGroupOwner ? () => navigate('/settings?tab=billing') : null}
             note={!isGroupOwner ? 'This plan belongs to your group. Your group owner manages it.' : undefined}
           />
 

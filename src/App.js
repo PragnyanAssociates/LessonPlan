@@ -8,13 +8,15 @@
  *
  *    SIGNED IN   /dashboard   Dashboard    one route, three screens — owner, individual, group
  *                /library     Library      both shelves, filters and the creation portal
- *                /plans       Plans        plan, syllabuses and payment
- *                /group       Group        group accounts only
+ *                /calendar    Calendar     universal holidays + a group's own dates
+ *                /settings    Settings     Plan & billing + My group + Members & roles, in tabs
  *                /account     Account      your details and your password
- *                /team        Team         users, roles and what each role may do
  *                /customers   Customers    individual users and the schools
  *                /payments    Payments     every order
  *                /pricing     Pricing      plans, prices and billing cycles
+ *
+ *    /plans, /group and /team were three separate screens and are now three tabs inside
+ *    /settings. The old addresses still work — they redirect, so no bookmark breaks.
  *
  *  <Protected> is at the bottom: it waits for the session check to finish, then either shows
  *  the screen or sends you to /signin.
@@ -27,13 +29,12 @@ import { FullPageLoader } from './components/Ui';
 import Welcome from './Screens/Welcome';
 import { SignIn, SignUp } from './Screens/Auth';
 import Dashboard from './Screens/Dashboard';
-import Plans from './Screens/Plans';
+import Settings from './Screens/Settings';
+import Calendar from './Screens/Calendar';
 import Account from './Screens/Account';
-import Team from './Screens/Team';
 import { Customers, Payments, Pricing } from './Screens/Admin';
 
 import Library from './components/Library/Library';
-import Group from './components/Group/Group';
 
 export default function App() {
   return (
@@ -48,19 +49,22 @@ export default function App() {
           {/* ----- Signed in ----- */}
           <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
           <Route path="/library" element={<Protected module="library"><Library /></Protected>} />
+          <Route path="/calendar" element={<Protected module="calendar"><Calendar /></Protected>} />
           <Route path="/account" element={<Protected><Account /></Protected>} />
-          <Route path="/team" element={<Protected module="team"><Team /></Protected>} />
+
+          {/* The three set-up screens, now tabs behind one address. Settings itself draws only
+              the tabs this person may open, so it needs no module guard of its own. */}
+          <Route path="/settings" element={<Protected><Settings /></Protected>} />
 
           {/* ----- The company side. Each behind its own permission. ----- */}
           <Route path="/customers" element={<Protected module="customers"><Customers /></Protected>} />
           <Route path="/payments" element={<Protected module="payments"><Payments /></Protected>} />
           <Route path="/pricing" element={<Protected module="plans"><Pricing /></Protected>} />
 
-          {/* Only a paying customer has a plan to manage — staff are sent back. */}
-          <Route path="/plans" element={<Protected customerOnly><Plans /></Protected>} />
-
-          {/* Only somebody who is actually in a group. */}
-          <Route path="/group" element={<Protected groupOnly><Group /></Protected>} />
+          {/* ----- The old addresses, kept alive ----- */}
+          <Route path="/plans" element={<Navigate to="/settings?tab=billing" replace />} />
+          <Route path="/group" element={<Navigate to="/settings?tab=group" replace />} />
+          <Route path="/team" element={<Navigate to="/settings?tab=team" replace />} />
 
           {/* ----- Anything else ----- */}
           <Route path="*" element={<Navigate to="/" replace />} />

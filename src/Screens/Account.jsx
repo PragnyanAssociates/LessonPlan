@@ -25,7 +25,6 @@ const GENDERS = [
   ['male', 'Male'],
   ['female', 'Female'],
   ['other', 'Other'],
-  ['prefer_not_to_say', 'Prefer not to say'],
 ];
 
 const ROLE_LABEL = {
@@ -96,8 +95,6 @@ export default function Account() {
   return (
     <Shell title="My account" subtitle="Your details, your sign-in and your password." titleIcon={IconSettings}>
       <ToastStack toast={toast} />
-
-      
 
       <div className="grid gap-5 xl:grid-cols-[1.3fr_1fr]">
         {/* ----- 1. Your details ----- */}

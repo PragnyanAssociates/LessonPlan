@@ -2918,6 +2918,256 @@ app.patch(
 );
 
 
+
+/* ==========================================================================================
+ *  SECTION 14 — MODULE: CALENDAR                                           /api/calendar
+ *  ------------------------------------------------------------------------------------------
+ *  PASTE THIS whole block into server.js, between SECTION 12 (ADMIN) and SECTION 13
+ *  (ERRORS & START). It has to be ABOVE the 404 handler — anything after `app.use(...)` for
+ *  unknown routes is never reached.
+ *
+ *  TWO SMALL EDITS ELSEWHERE, both in SECTION 11.1, so the new screen appears in people's
+ *  menus. Add one line to each of the three MODULES lists:
+ *
+ *      universal:  { code: 'calendar', label: 'Calendar', hint: 'Holidays everybody sees.' },
+ *      group:      { code: 'calendar', label: 'Calendar', hint: "Your group's dates and leave." },
+ *      individual: { code: 'calendar', label: 'Calendar', hint: 'Holidays and term dates.' },
+ *
+ *  The individual list is read-only by construction — permissionsOf() gives an individual
+ *  view:true and add only on 'billing' — so a customer sees the calendar and cannot write to
+ *  it, which is exactly right.
+ *
+ *  ------------------------------------------------------------------------------------------
+ *  TWO CALENDARS, ONE TABLE — the same shape as the Library's two shelves:
+ *
+ *    UNIVERSAL  your company writes it. Holidays, term dates, exam windows. Everybody reads it.
+ *    GROUP      the group owner writes it. Leave, meetings, their own school's events.
+ *               Nobody outside that group ever sees a row of it.
+ *
+ *  Reading the GROUP calendar returns the UNIVERSAL rows as well, flagged read-only. A school
+ *  calendar that hides the national holidays is worse than useless — somebody schedules an exam
+ *  on Diwali. You see both, you may only write to your own.
+ *
+ *    GET    /meta                 what this person may do, and which calendars they have
+ *    GET    /                     ?scope= &from= &to=   the events to draw
+ *    POST   /                     add one
+ *    PATCH  /:id                  change one
+ *    DELETE /:id                  remove one
+ * ========================================================================================== */
+
+const EVENT_TYPES = ['holiday', 'festival', 'exam', 'meeting', 'event', 'leave', 'other'];
+
+/* Same question the Library asks: does this person have a calendar of their own to write to?
+   Your team write the universal one; anybody inside a group writes that group's. Whether they
+   actually may is the permission tick, checked straight after by requirePermission(). */
+const requireCalendarWrite = (req, _res, next) =>
+  canWriteLibrary(req.user) ? next() : next(forbid('You do not have permission to change the calendar.'));
+
+const CALENDAR_SELECT = `
+  c.id, c.scope, c.group_id, c.title, c.event_type, c.event_date, c.end_date,
+  c.start_time, c.description, c.created_at, c.updated_at,
+  cu.full_name AS created_by_name, eu.full_name AS updated_by_name
+  FROM calendar_events c
+  LEFT JOIN users cu ON cu.id = c.created_by_id
+  LEFT JOIN users eu ON eu.id = c.updated_by_id`;
+
+/** Checks one event coming in from the browser. Throws a readable message on the first problem. */
+function validateEvent(body, current = null) {
+  const pick = (key, fallback) => (body[key] === undefined ? fallback : clean(body[key]));
+
+  const out = {
+    title: pick('title', current?.title ?? null),
+    event_type: clean(body.event_type) || current?.event_type || 'event',
+    event_date: pick('event_date', current?.event_date ?? null),
+    end_date: body.end_date === undefined ? current?.end_date ?? null : clean(body.end_date),
+    start_time: pick('start_time', current?.start_time ?? null),
+    description: pick('description', current?.description ?? null),
+  };
+
+  if (!out.title) throw bad('Give the event a title.');
+  if (String(out.title).length > 160) throw bad('That title is too long. Keep it under 160 characters.');
+  if (!EVENT_TYPES.includes(out.event_type)) throw bad('Pick a valid event type.');
+
+  if (!out.event_date) throw bad('Pick a date for the event.');
+  if (!DATE_RE.test(out.event_date)) throw bad('The date must be YYYY-MM-DD.');
+
+  /* An end date is optional, but a backwards one is always a mistake — almost always the two
+     boxes filled in the wrong order. Say so rather than storing a range nothing can draw. */
+  if (out.end_date) {
+    if (!DATE_RE.test(out.end_date)) throw bad('The end date must be YYYY-MM-DD.');
+    if (out.end_date < out.event_date) throw bad('The end date cannot be before the start date.');
+    if (out.end_date === out.event_date) out.end_date = null;   // a one-day range is one day
+  }
+
+  if (out.start_time && String(out.start_time).length > 30) throw bad('That time is too long.');
+  return out;
+}
+
+/* ----- 14.1 What this person may do -------------------------------------------------------- */
+
+app.get(
+  '/api/calendar/meta',
+  protect,
+  wrap(async (req, res) => {
+    const where = readScopeWhere(req.user, clean(req.query.scope), 'c');
+    const { permissions: myRights } = await permissionsOf(req.user);
+    const rights = myRights.calendar || {};
+
+    res.json({
+      scope: where.scope,
+      availableScopes: availableScopes(req.user),
+      defaultScope: DEFAULT_SCOPE,
+      types: EVENT_TYPES,
+      /* Both halves have to agree, same as the Library: is this the calendar they write to,
+         AND does their role allow the action? A group owner looking at the universal calendar
+         is a reader, so every flag below is false and no Add button is drawn. */
+      canWrite: canWriteScope(req.user, where.scope) && !!rights.add,
+      canEdit: canWriteScope(req.user, where.scope) && !!rights.edit,
+      canDelete: canWriteScope(req.user, where.scope) && !!rights.delete,
+      writeScope: canWriteLibrary(req.user) ? writeScope(req.user).scope : null,
+    });
+  })
+);
+
+/* ----- 14.2 The events ---------------------------------------------------------------------
+ * ?from= and ?to= are the first and last day the screen is showing. They are optional — leave
+ * them off and you get everything — but the calendar always sends them, so one month is one
+ * small query rather than the whole history every time somebody clicks an arrow.
+ * ------------------------------------------------------------------------------------------- */
+
+app.get(
+  '/api/calendar',
+  protect,
+  wrap(async (req, res) => {
+    const where = readScopeWhere(req.user, clean(req.query.scope), 'c');
+
+    /* On the group calendar the universal rows come too, so the school's own dates are seen
+       against the national holidays rather than in a vacuum. They arrive read-only: scope says
+       'universal', and the frontend uses that to hide Edit and Delete on them. */
+    const scopeSql =
+      where.scope === 'group'
+        ? `(c.scope = 'universal' OR (c.scope = 'group' AND c.group_id = ?))`
+        : `c.scope = 'universal'`;
+    const params = where.scope === 'group' ? [req.user.group_id] : [];
+
+    const filters = [scopeSql];
+
+    const from = clean(req.query.from);
+    const to = clean(req.query.to);
+    if (from && !DATE_RE.test(from)) throw bad('from must be YYYY-MM-DD.');
+    if (to && !DATE_RE.test(to)) throw bad('to must be YYYY-MM-DD.');
+
+    /* A range overlaps the window when it starts before the window ends AND finishes after the
+       window begins. Comparing only event_date would drop a two-week holiday from every month
+       except the one it started in. COALESCE treats a one-day event as a range of itself. */
+    if (from) {
+      filters.push('COALESCE(c.end_date, c.event_date) >= ?');
+      params.push(from);
+    }
+    if (to) {
+      filters.push('c.event_date <= ?');
+      params.push(to);
+    }
+
+    const events = await q(
+      `SELECT ${CALENDAR_SELECT} WHERE ${filters.join(' AND ')} ORDER BY c.event_date, c.start_time, c.id`,
+      params
+    );
+
+    res.json({ scope: where.scope, count: events.length, events });
+  })
+);
+
+/* ----- 14.3 Add, change, remove ------------------------------------------------------------- */
+
+app.post(
+  '/api/calendar',
+  protect,
+  requireCalendarWrite,
+  requirePermission('calendar', 'add'),
+  wrap(async (req, res) => {
+    /* The calendar written to is worked out from the signed-in account and NEVER taken from the
+       body. That is what stops a group owner posting a holiday onto everybody's calendar. */
+    const target = writeScope(req.user);
+    const event = validateEvent(req.body);
+
+    const result = await q(
+      `INSERT INTO calendar_events
+         (scope, group_id, title, event_type, event_date, end_date, start_time, description, created_by_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        target.scope,
+        target.group_id,
+        event.title,
+        event.event_type,
+        event.event_date,
+        event.end_date,
+        event.start_time,
+        event.description,
+        req.user.id,
+      ]
+    );
+
+    res.status(201).json({
+      message: 'Event added.',
+      event: await q1(`SELECT ${CALENDAR_SELECT} WHERE c.id = ?`, [result.insertId]),
+    });
+  })
+);
+
+app.patch(
+  '/api/calendar/:id',
+  protect,
+  requireCalendarWrite,
+  requirePermission('calendar', 'edit'),
+  wrap(async (req, res) => {
+    const current = await q1('SELECT * FROM calendar_events WHERE id = ?', [asInt(req.params.id)]);
+    /* The same guard the Library uses: the row has to be on the caller's own calendar. A group
+       owner editing a universal holiday is refused here, not just hidden in the UI. */
+    assertOwnRow(req.user, current);
+
+    const event = validateEvent(req.body, current);
+
+    await q(
+      `UPDATE calendar_events
+          SET title = ?, event_type = ?, event_date = ?, end_date = ?, start_time = ?,
+              description = ?, updated_by_id = ?
+        WHERE id = ?`,
+      [
+        event.title,
+        event.event_type,
+        event.event_date,
+        event.end_date,
+        event.start_time,
+        event.description,
+        req.user.id,
+        current.id,
+      ]
+    );
+
+    res.json({
+      message: 'Event updated.',
+      event: await q1(`SELECT ${CALENDAR_SELECT} WHERE c.id = ?`, [current.id]),
+    });
+  })
+);
+
+app.delete(
+  '/api/calendar/:id',
+  protect,
+  requireCalendarWrite,
+  requirePermission('calendar', 'delete'),
+  wrap(async (req, res) => {
+    const event = await q1('SELECT * FROM calendar_events WHERE id = ?', [asInt(req.params.id)]);
+    assertOwnRow(req.user, event);
+
+    await q('DELETE FROM calendar_events WHERE id = ?', [event.id]);
+    res.json({ message: 'Event removed.' });
+  })
+);
+
+
+
 /* ==========================================================================================
  *  SECTION 13 — ERRORS & START
  * ========================================================================================== */

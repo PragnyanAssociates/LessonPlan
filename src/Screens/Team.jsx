@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import Shell from '../components/Shell';
+import { PageFrame } from '../components/Shell';
 import api, { parseError } from '../api/client';
 import {
   StatTiles,
@@ -657,7 +657,7 @@ function PermissionGrid({ role, scope, readOnly, onClose, onSaved }) {
  *  5. THE SCREEN
  * ============================================================================================= */
 
-export default function Team() {
+export default function Team({ embedded = false }) {
   const { can, isGroupUser, group } = useAuth();
   const toast = useToast();
 
@@ -695,7 +695,7 @@ export default function Team() {
      goes through it. Rendering a bare <div> here instead is what made this one screen look like
      a different app: no menu down the side, and a heading in the wrong place. */
   return (
-    <Shell title={heading} subtitle={sub} titleIcon={IconShield}>
+    <PageFrame embedded={embedded} title={heading} subtitle={sub} titleIcon={IconShield}>
       <StatTiles
         stats={[
           { label: 'Roles', value: roles ? roles.length : '—', icon: IconShield },
@@ -718,6 +718,6 @@ export default function Team() {
       )}
 
       <ToastStack toast={toast} />
-    </Shell>
+    </PageFrame>
   );
 }

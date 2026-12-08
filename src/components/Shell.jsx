@@ -1,15 +1,17 @@
 /* =============================================================================================
  *  src/components/Shell.jsx
  *  ---------------------------------------------------------------------------------------------
- *  The frame every signed-in screen sits inside: a dark sidebar on the left, a sticky header,
- *  and the page itself.
+ *  The frame every signed-in screen sits inside: a sidebar on the left, a sticky header, and the
+ *  page itself.
  *
  *  On a large screen the sidebar is always there. Below that it becomes a drawer behind the
  *  hamburger, so nothing is ever squashed on a phone.
  *
- *    1. buildNav .. the menu, worked out from who is signed in
- *    2. NavList
- *    3. Shell ..... the layout
+ *    1. settingsTabs .. which tabs the merged Settings screen offers this person
+ *    2. buildNav ...... the menu, worked out from who is signed in
+ *    3. NavList
+ *    4. Shell ......... the layout
+ *    5. PageFrame ..... Shell, or nothing at all when a screen is embedded in another
  *
  *  A screen uses it like this:
  *      <Shell title="Library" subtitle="…" actions={<Button>Add book</Button>}>
@@ -22,16 +24,48 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   IconArrow, IconBell,
-  Badge, Brand, IconBooks, IconCap, IconChevronDown, IconGrid, IconLogOut, IconMenu, IconShield,
+  Brand, IconBooks, IconCalendar, IconCap, IconGrid, IconLogOut, IconMenu, IconShield,
   IconCard, IconSettings, IconUsers, IconX, cx, initials,
 } from './Ui';
 
 /* =============================================================================================
- *  1. THE MENU
+ *  1. THE SETTINGS TABS
+ *  ---------------------------------------------------------------------------------------------
+ *  Plan & billing, My group and Members & roles used to be three separate items in the sidebar.
+ *  They are all "set this account up" screens rather than places you work, so they now live
+ *  behind one Settings door with a tab each.
+ *
+ *  This lives here, next to buildNav, because the menu and the Settings screen have to agree:
+ *  the sidebar shows Settings only when there is at least one tab to show inside it, and the
+ *  screen draws exactly the tabs listed here. One list, read twice.
+ * ============================================================================================= */
+
+export function settingsTabs({ isStaff, isGroupUser, can }) {
+  const allow = typeof can === 'function' ? can : () => true;
+  const tabs = [];
+
+  /* Only a paying customer has a plan to look at — staff never do. */
+  if (!isStaff && allow('billing')) {
+    tabs.push({ key: 'billing', label: 'Plan & billing', icon: IconCard });
+  }
+  /* A group account gets its own area. Company staff never do — groups belong to customers. */
+  if (isGroupUser && allow('settings')) {
+    tabs.push({ key: 'group', label: 'My group', icon: IconUsers });
+  }
+  /* Same screen both sides of the wall, named for the side you are on. */
+  if (allow('team')) {
+    tabs.push({ key: 'team', label: isGroupUser ? 'Members & roles' : 'Users & roles', icon: IconShield });
+  }
+  return tabs;
+}
+
+/* =============================================================================================
+ *  2. THE MENU
  *  Nothing a person cannot open is ever shown.
  * ============================================================================================= */
 
-export function buildNav({ user, isStaff, isGroupUser, can }) {
+export function buildNav(auth) {
+  const { user, can } = auth;
   if (!user) return [];
 
   /* can() comes from AuthContext and answers "does this person's role allow it?". For an
@@ -41,16 +75,11 @@ export function buildNav({ user, isStaff, isGroupUser, can }) {
 
   /* ===== WHERE YOUR FLATICON IMAGES GO ======================================================
    * Every line below may carry an `iconUrl`. Add it and that picture replaces the built-in
-   * line drawing for that menu item; leave it out and the drawing stays. Either works, and you
-   * can do them one at a time.
+   * line drawing for that menu item; leave it out and the drawing stays.
    *
    *   from the web:   iconUrl: 'https://cdn-icons-png.flaticon.com/512/xxxxx/xxxxx.png'
    *   from the app:   put the file in  lesson/public/icons/library.png
    *                   then write       iconUrl: '/icons/library.png'
-   *
-   * The second way is the better one for a real site: the picture is served from your own
-   * domain, so it keeps working if Flaticon changes a URL or blocks hot-linking. 20x20 is the
-   * drawn size, so a 64px PNG is plenty.
    *
    * A URL that fails to load hides itself rather than leaving a broken-image box.
    * ========================================================================================= */
@@ -58,38 +87,25 @@ export function buildNav({ user, isStaff, isGroupUser, can }) {
 
   if (allow('library')) items.push({ to: '/library', label: 'Library', icon: IconBooks });
 
-  /* Users & roles. Same screen both sides of the wall, named for the side you are on:
-     your company manages staff, a group manages the people in its school. */
-  if (allow('team')) {
-    items.push({
-      to: '/team',
-      label: isGroupUser ? 'Members & roles' : 'Users & roles',
-      icon: IconShield,
-    });
-  }
-
   /* The company side. Each sits behind its own permission, so you can give somebody Payments
      without giving them Pricing. A group account never sees any of them. */
   if (allow('customers')) items.push({ to: '/customers', label: 'Customers', icon: IconUsers });
   if (allow('payments')) items.push({ to: '/payments', label: 'Payments', icon: IconCard });
   if (allow('plans')) items.push({ to: '/pricing', label: 'Plans & pricing', icon: IconCap });
 
-  /* A group account gets its own area. Company staff never do — groups belong to customers. */
-  if (isGroupUser && allow('settings')) items.push({ to: '/group', label: 'My group', icon: IconUsers });
-
-  /* Only a paying customer has a plan to look at. The billing module covers both shapes of
-     customer: an individual always has it, a group member only if their role was given it. */
-  if (!isStaff && allow('billing')) {
-    items.push({ to: '/plans', label: 'Plan & billing', icon: IconCap });
+  /* One door for the set-up screens. Hidden entirely when there is nothing behind it, rather
+     than opening onto an empty page. */
+  if (settingsTabs(auth).length) {
+    items.push({ to: '/settings', label: 'Settings', icon: IconSettings });
   }
 
-  /* Always last, and never gated — everybody can change their own password. */
-  items.push({ to: '/account', label: 'My account', icon: IconSettings });
+  /* My account is deliberately NOT here. It hangs off the profile chip in the header instead —
+     that chip is already your name and your face, so it is where people look for it. */
   return items;
 }
 
 /* =============================================================================================
- *  2. NAV LIST
+ *  3. NAV LIST
  * ============================================================================================= */
 
 function NavList({ items, onNavigate }) {
@@ -113,9 +129,7 @@ function NavList({ items, onNavigate }) {
             {/* ----- THE ICON -------------------------------------------------------------
               * Two ways to draw it, and the picture always wins when there is one:
               *
-              *   iconUrl   a picture — this is where your Flaticon images go. Paste the URL
-              *             (or drop the file in public/ and use "/icons/library.png") onto the
-              *             matching line in buildNav() below.
+              *   iconUrl   a picture — this is where your Flaticon images go.
               *   icon      the built-in line drawing, used whenever there is no picture.
               *
               * The picture is NOT greyed out when inactive. A Flaticon icon is usually full
@@ -141,7 +155,7 @@ function NavList({ items, onNavigate }) {
 }
 
 /* =============================================================================================
- *  3. SHELL
+ *  4. SHELL
  * ============================================================================================= */
 
 const ROLE_LABEL = {
@@ -152,26 +166,22 @@ const ROLE_LABEL = {
   group_member: 'Group member',
 };
 
+/* The sidebar's brand block and the page header are both exactly this tall, so the rule under
+   each one lands on the same pixel and reads as a single line across the whole app. Two blocks
+   sized by their own padding will never line up — their contents are different heights. */
+const BAR = 'h-[72px]';
+
 export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, children }) {
   const auth = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
   const [drawer, setDrawer] = useState(false);
-  const [menu, setMenu] = useState(false);
 
   const items = useMemo(() => buildNav(auth), [auth]);
 
   /* Close the drawer whenever the route changes. */
   useEffect(() => setDrawer(false), [pathname]);
-
-  /* Close the avatar menu on any click outside it. */
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = () => setMenu(false);
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, [menu]);
 
   function signOut() {
     auth.signOut();
@@ -184,7 +194,7 @@ export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, 
 
   const sidebar = (
     <>
-      <div className="border-b border-ink-100 px-4 py-5">
+      <div className={cx('flex shrink-0 items-center border-b border-slate-200 px-4', BAR)}>
         <Brand to={null} />
       </div>
 
@@ -222,13 +232,15 @@ export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, 
   return (
     <div className="flex min-h-screen font-sans">
       {/* ----- Sidebar, large screens ----- */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-ink-100 bg-white lg:flex">{sidebar}</aside>
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+        {sidebar}
+      </aside>
 
       {/* ----- Drawer, small screens ----- */}
       {drawer && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button type="button" aria-label="Dismiss menu" onClick={() => setDrawer(false)} className="absolute inset-0 cursor-default bg-ink-900/55" />
-          <aside className="animate-fade-up relative flex h-full w-[82vw] max-w-xs flex-col border-r border-ink-100 bg-white">
+          <aside className="animate-fade-up relative flex h-full w-[82vw] max-w-xs flex-col border-r border-slate-200 bg-white">
             <button
               type="button"
               onClick={() => setDrawer(false)}
@@ -245,7 +257,7 @@ export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, 
       {/* ----- The page ----- */}
       <div className="page-bg flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/85 backdrop-blur">
-          <div className="flex items-center gap-3 px-4 py-3 sm:px-6">
+          <div className={cx('flex items-center gap-3 px-4 sm:px-6', BAR)}>
             <button
               type="button"
               onClick={() => setDrawer(true)}
@@ -270,49 +282,66 @@ export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, 
 
             {actions && <div className="hidden items-center gap-2 sm:flex">{actions}</div>}
 
+            {/* Straight to the calendar, next to the bell — the two things you glance at
+                rather than navigate to. It lights up while you are on it. */}
+            <Link
+              to="/calendar"
+              aria-label="Calendar"
+              title="Calendar"
+              className={cx(
+                'hidden h-10 w-10 shrink-0 place-items-center rounded-xl border transition sm:grid',
+                pathname.startsWith('/calendar')
+                  ? 'border-brand-200 bg-brand-50 text-brand-600'
+                  : 'border-slate-200 bg-white text-ink-400 hover:bg-ink-50 hover:text-brand-600'
+              )}
+            >
+              <IconCalendar className="h-[18px] w-[18px]" />
+            </Link>
+
             {/* The bell is a placeholder until notifications are built. It carries no dot,
                 because a dot that never means anything teaches people to ignore real ones. */}
             <button
               type="button"
               aria-label="Notifications"
               title="Notifications are not switched on yet"
-              className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl border border-ink-200 bg-white text-ink-400 transition hover:bg-ink-50 hover:text-ink-700 sm:grid"
+              className="hidden h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-ink-400 transition hover:bg-ink-50 hover:text-ink-700 sm:grid"
             >
               <IconBell className="h-[18px] w-[18px]" />
             </button>
 
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); setMenu((v) => !v); }}
-                className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 transition hover:bg-slate-50"
-              >
-                <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand-500 text-xs font-bold text-white">
-                  {initials(auth.user?.full_name)}
-                </span>
-                <span className="hidden max-w-[140px] text-left leading-tight md:block">
-                  <span className="block truncate text-[13px] font-bold text-slate-900">{auth.user?.full_name}</span>
-                  <span className="block truncate text-[11px] text-slate-500">{roleLabel}</span>
-                </span>
-                <IconChevronDown className="hidden h-3.5 w-3.5 text-slate-400 md:block" />
-              </button>
-
-              {menu && (
-                <div className="animate-fade-up absolute right-0 top-[calc(100%+8px)] w-60 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lift">
-                  <div className="border-b border-slate-200 px-4 py-3">
-                    <p className="truncate text-sm font-bold text-slate-900">{auth.user?.full_name}</p>
-                    <p className="truncate text-xs text-slate-500">{auth.user?.email}</p>
-                    <Badge tone="primary" className="mt-2">{roleLabel}</Badge>
-                  </div>
-                  <Link to="/account" className="flex items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-                    <IconSettings className="h-4 w-4" /> My account
-                  </Link>
-                  <button type="button" onClick={signOut} className="flex w-full items-center gap-2.5 px-4 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-50">
-                    <IconLogOut className="h-4 w-4" /> Sign out
-                  </button>
-                </div>
+            {/* ----- Who you are, and the way out -----
+                The chip IS the link to My account — one click instead of open-menu-then-click,
+                and it is why My account no longer needs a row in the sidebar. Sign out sits
+                beside it rather than inside a menu: it is the one thing people hunt for, and
+                hiding the exit behind a chevron is not a kindness. */}
+            <Link
+              to="/account"
+              title="My account"
+              className={cx(
+                'flex shrink-0 items-center gap-2 rounded-xl border px-2 py-1.5 transition',
+                pathname === '/account'
+                  ? 'border-brand-200 bg-brand-50'
+                  : 'border-slate-200 bg-white hover:border-brand-200 hover:bg-brand-50/60'
               )}
-            </div>
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-500 text-xs font-bold text-white">
+                {initials(auth.user?.full_name)}
+              </span>
+              <span className="hidden max-w-[140px] text-left leading-tight md:block">
+                <span className="block truncate text-[13px] font-bold text-slate-900">{auth.user?.full_name}</span>
+                <span className="block truncate text-[11px] text-slate-500">{roleLabel}</span>
+              </span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={signOut}
+              title="Sign out"
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-red-100 bg-red-50 px-2.5 text-[13px] font-semibold text-red-700 transition hover:border-red-200 hover:bg-red-100 sm:px-3"
+            >
+              <IconLogOut className="h-4 w-4" />
+              <span className="hidden lg:inline">Sign out</span>
+            </button>
           </div>
 
           {/* On a phone the page actions move under the title, so nothing is cut off. */}
@@ -325,4 +354,18 @@ export default function Shell({ title, subtitle, titleIcon: TitleIcon, actions, 
       </div>
     </div>
   );
+}
+
+/* =============================================================================================
+ *  5. PAGE FRAME
+ *  ---------------------------------------------------------------------------------------------
+ *  A screen that can stand on its own OR sit inside another one. Plan & billing, My group and
+ *  Members & roles are all three now reached through Settings, which already draws the Shell —
+ *  so when they are embedded they must render their content and nothing else. Two Shells inside
+ *  each other means two sidebars, two headers and two sets of page padding.
+ * ============================================================================================= */
+
+export function PageFrame({ embedded = false, children, ...shellProps }) {
+  if (embedded) return <>{children}</>;
+  return <Shell {...shellProps}>{children}</Shell>;
 }

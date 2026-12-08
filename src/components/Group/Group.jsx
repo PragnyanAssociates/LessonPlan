@@ -17,9 +17,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import api, { parseError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
-import Shell from '../Shell';
+import { PageFrame } from '../Shell';
 import {
-  StatTiles,
   Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, IconCard, IconCheckCircle,
   IconCopy, IconCrown, IconKey, IconPencil, IconRefresh, IconSettings, IconTrash, IconUser,
   IconUsers, IconButton, Input, Loading, Modal, PillTabs, Select, StatCard, StatusBadge,
@@ -31,7 +30,6 @@ const GENDERS = [
   ['male', 'Male'],
   ['female', 'Female'],
   ['other', 'Other'],
-  ['prefer_not_to_say', 'Prefer not to say'],
 ];
 
 /* =============================================================================================
@@ -197,7 +195,7 @@ function MemberForm({ open, onClose, member, isSelf, canSetStatus, onSaved, toas
  *  4. THE GROUP SCREEN
  * ============================================================================================= */
 
-export default function Group() {
+export default function Group({ embedded = false }) {
   const auth = useAuth();
   const toast = useToast();
   const isOwner = auth.isGroupOwner;
@@ -288,9 +286,9 @@ export default function Group() {
 
   if (!info) {
     return (
-      <Shell title="My group">
+      <PageFrame embedded={embedded} title="My group">
         {error ? <Alert tone="danger">{error}</Alert> : <Loading label="Loading your group…" />}
-      </Shell>
+      </PageFrame>
     );
   }
 
@@ -298,21 +296,10 @@ export default function Group() {
   const seatsFull = g.seats_free <= 0;
 
   return (
-    <Shell
+    <PageFrame
+      embedded={embedded}
       title={g.name}
       subtitle={`${g.seats_used} of ${g.seats_total} seats used${info.subscription ? ` · ${info.subscription.plan_name}` : ''}`}
-      actions={isOwner && tab === 'members' && (
-        <Button icon={IconUser} disabled={seatsFull} onClick={() => setMemberForm({ open: true, member: null })}>
-      <StatTiles
-        stats={[
-          { label: 'Seats used', value: `${info.seats_used} / ${info.seats_total}`, icon: IconUsers },
-          { label: 'People', value: (info.members || []).length, icon: IconUsers, tone: 'info' },
-        ]}
-      />
-
-          Add member
-        </Button>
-      )}
     >
       <ToastStack toast={toast} />
 
@@ -359,6 +346,11 @@ export default function Group() {
           subtitle={isOwner ? 'You are listed here too, as the owner.' : undefined}
           icon={IconUsers}
           padded={false}
+          actions={isOwner && (
+            <Button size="sm" icon={IconUser} disabled={seatsFull} onClick={() => setMemberForm({ open: true, member: null })}>
+              Add member
+            </Button>
+          )}
         >
           {roster === null ? (
             <Loading />
@@ -499,6 +491,6 @@ export default function Group() {
         title={`Remove ${removing?.full_name}?`}
         message="Their account is deleted and their seat becomes free. This cannot be undone."
       />
-    </Shell>
+    </PageFrame>
   );
 }

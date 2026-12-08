@@ -18,13 +18,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { parseError } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import Shell from '../components/Shell';
+import { PageFrame } from '../components/Shell';
 import {
   Alert, Badge, Button, Card, Field, IconArrow, IconBooks, IconCard, IconCheck, IconCompass,
   IconUser, IconUsers, Input, Loading, PillTabs, StatusBadge, cx, formatDate, rupees,
 } from '../components/Ui';
 
-export default function Plans() {
+export default function Plans({ embedded = false }) {
   const navigate = useNavigate();
   const auth = useAuth();
 
@@ -126,9 +126,9 @@ export default function Plans() {
 
   if (!catalog) {
     return (
-      <Shell title="Plan & billing">
+      <PageFrame embedded={embedded} title="Plan & billing">
         {error ? <Alert tone="danger">{error}</Alert> : <Loading label="Loading plans…" />}
-      </Shell>
+      </PageFrame>
     );
   }
 
@@ -139,7 +139,8 @@ export default function Plans() {
   const current = auth.subscription;
 
   return (
-    <Shell
+    <PageFrame
+      embedded={embedded}
       title="Plan & billing"
       subtitle={current ? `Currently on ${current.plan_name}` : 'Choose a plan to unlock the library'}
     >
@@ -389,7 +390,7 @@ export default function Plans() {
           </Card>
         </div>
       </div>
-    </Shell>
+    </PageFrame>
   );
 }
 

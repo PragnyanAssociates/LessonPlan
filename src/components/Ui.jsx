@@ -120,6 +120,7 @@ export const IconCrown = svg(<path d="M3 7l4 4 5-7 5 7 4-4-2 12H5Z" />);
 export const IconCopy = svg(<><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>);
 export const IconRefresh = svg(<><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></>);
 export const IconKey = svg(<><circle cx="7.5" cy="15.5" r="4.5" /><path d="m10.7 12.3 9.3-9.3M17 5l3 3M14 8l3 3" /></>);
+export const IconCalendar = svg(<><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>);
 export const IconChart = svg(<><path d="M3 3v18h18" /><path d="M7 15l4-5 3 3 5-7" /></>);
 
 /* =============================================================================================
@@ -743,6 +744,45 @@ export function StatTiles({ stats = [], className }) {
           </span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The row of section tabs at the top of a screen — Plan & billing · My group · Members & roles.
+ *
+ * Different from PillTabs on purpose. PillTabs is a small grey segmented control for switching a
+ * list in place; these are full-size tabs that swap the whole page under them, so the selected
+ * one is a solid brand block rather than a white pill on grey. At a glance you can tell which
+ * screen you are on from across the room, which is the entire point of a tab.
+ */
+export function SectionTabs({ tabs, value, onChange, className }) {
+  if (!tabs || !tabs.length) return null;
+  return (
+    <div className={cx('border-b border-slate-200 pb-4', className)}>
+      <div className="flex flex-wrap gap-2" role="tablist">
+        {tabs.map((t) => {
+          const active = t.key === value;
+          return (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(t.key)}
+              className={cx(
+                'inline-flex items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-[13px] font-semibold transition duration-200 sm:px-4 sm:text-sm',
+                active
+                  ? 'bg-brand-600 text-white shadow-md shadow-brand-600/25'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:bg-brand-50/50 hover:text-brand-700'
+              )}
+            >
+              {t.icon && <t.icon className="h-4 w-4" />}
+              {t.label}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
