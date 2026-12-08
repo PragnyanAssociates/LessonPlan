@@ -1213,6 +1213,16 @@ export default function Library() {
         </>
       )}
 
+      </div>
+      {/* ---------------------------------------------------------------------------------
+          Every dialog lives OUTSIDE the wrapper above.
+
+          That wrapper is `relative z-0`, which creates a stacking context — and a stacking
+          context traps its children's z-index no matter how high they go. A Modal at z-50
+          inside a z-0 context still loses to the page header at z-30 outside it, so the
+          header painted on top of the open dialog. Moving them out puts them back in the
+          root context, where z-50 means what it says.
+          --------------------------------------------------------------------------------- */}
       <BookDetail
         book={viewing}
         canEdit={canEdit}
@@ -1244,7 +1254,6 @@ export default function Library() {
         title={`Delete "${removing?.title}"?`}
         message="This cannot be undone. To hide it from readers instead, edit the book and switch off 'Visible to readers'."
       />
-      </div>
     </Shell>
   );
 }

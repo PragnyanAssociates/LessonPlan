@@ -1994,6 +1994,7 @@ const MODULES = {
   universal: [
     { code: 'dashboard', label: 'Dashboard',       hint: 'The overview screen.',                   always: true },
     { code: 'library',   label: 'Library',         hint: 'Books, syllabuses, classes and subjects.' },
+    { code: 'calendar',  label: 'Calendar',        hint: 'Holidays and term dates everybody sees.' },
     { code: 'plans',     label: 'Plans & pricing', hint: 'What you sell and what it costs.' },
     { code: 'customers', label: 'Customers',       hint: 'Everybody who has signed up.' },
     { code: 'payments',  label: 'Payments',        hint: 'Orders and money collected.' },
@@ -2002,6 +2003,7 @@ const MODULES = {
   group: [
     { code: 'dashboard', label: 'Dashboard',       hint: 'The overview screen.',                   always: true },
     { code: 'library',   label: 'Library',         hint: "Your group's own books and lists." },
+    { code: 'calendar',  label: 'Calendar',        hint: "Your group's dates and leave." },
     { code: 'team',      label: 'Members & roles', hint: 'This screen. Grant with care.' },
     { code: 'billing',   label: 'Plan & billing',  hint: 'Your subscription and seats.' },
     { code: 'settings',  label: 'Group settings',  hint: 'Group name and join code.' },
@@ -2015,6 +2017,7 @@ const MODULES = {
   individual: [
     { code: 'dashboard', label: 'Dashboard',      hint: 'Your overview.',                always: true },
     { code: 'library',   label: 'Library',        hint: 'The books your plan covers.' },
+    { code: 'calendar',  label: 'Calendar',       hint: 'Holidays and term dates.' },
     { code: 'billing',   label: 'Plan & billing', hint: 'Your plan and your payments.' },
   ],
 };
