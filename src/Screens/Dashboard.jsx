@@ -197,7 +197,7 @@ function IndividualDashboard() {
         <RecentBooks books={books} />
 
         <div className="flex flex-col gap-5">
-          <PlanCard subscription={subscription} syllabuses={syllabuses} onChange={() => navigate('/plans')} />
+          <PlanCard subscription={subscription} syllabuses={syllabuses} onChange={() => navigate('/settings?tab=billing')} />
           <PaymentsCard orders={orders} />
         </div>
       </div>

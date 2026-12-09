@@ -9,14 +9,17 @@
  *    SIGNED IN   /dashboard   Dashboard    one route, three screens — owner, individual, group
  *                /library     Library      both shelves, filters and the creation portal
  *                /calendar    Calendar     universal holidays + a group's own dates
- *                /settings    Settings     Plan & billing + My group + Members & roles, in tabs
+ *                /settings    Settings     every set-up screen, in tabs
  *                /account     Account      your details and your password
- *                /customers   Customers    individual users and the schools
- *                /payments    Payments     every order
- *                /pricing     Pricing      plans, prices and billing cycles
  *
- *    /plans, /group and /team were three separate screens and are now three tabs inside
- *    /settings. The old addresses still work — they redirect, so no bookmark breaks.
+ *    SETTINGS holds what used to be six separate screens, and draws only the tabs your role
+ *    allows:
+ *
+ *        customer side   Plan & billing (/plans) · My group (/group)
+ *        company side    Customers (/customers) · Payments (/payments) · Plans & pricing (/pricing)
+ *        both            Members & roles / Users & roles (/team)
+ *
+ *    Every one of those old addresses still works — they redirect, so no bookmark breaks.
  *
  *  <Protected> is at the bottom: it waits for the session check to finish, then either shows
  *  the screen or sends you to /signin.
@@ -32,7 +35,6 @@ import Dashboard from './Screens/Dashboard';
 import Settings from './Screens/Settings';
 import Calendar from './Screens/Calendar';
 import Account from './Screens/Account';
-import { Customers, Payments, Pricing } from './Screens/Admin';
 
 import Library from './components/Library/Library';
 
@@ -52,19 +54,22 @@ export default function App() {
           <Route path="/calendar" element={<Protected module="calendar"><Calendar /></Protected>} />
           <Route path="/account" element={<Protected><Account /></Protected>} />
 
-          {/* The three set-up screens, now tabs behind one address. Settings itself draws only
-              the tabs this person may open, so it needs no module guard of its own. */}
+          {/* Every set-up screen, now a tab behind one address. Settings itself draws only the
+              tabs this person may open, so it needs no module guard of its own — the guard is
+              the per-module permission that decides whether a tab exists at all. */}
           <Route path="/settings" element={<Protected><Settings /></Protected>} />
 
-          {/* ----- The company side. Each behind its own permission. ----- */}
-          <Route path="/customers" element={<Protected module="customers"><Customers /></Protected>} />
-          <Route path="/payments" element={<Protected module="payments"><Payments /></Protected>} />
-          <Route path="/pricing" element={<Protected module="plans"><Pricing /></Protected>} />
-
-          {/* ----- The old addresses, kept alive ----- */}
+          {/* ----- The old addresses, kept alive -----
+              Each one is a tab inside /settings now. They redirect rather than 404 so old
+              bookmarks, old links and anything still calling navigate('/plans') keep working.
+              Settings itself decides whether you may open the tab you asked for: ask for one
+              your role does not have and you land on your own first tab instead. ----- */}
           <Route path="/plans" element={<Navigate to="/settings?tab=billing" replace />} />
           <Route path="/group" element={<Navigate to="/settings?tab=group" replace />} />
           <Route path="/team" element={<Navigate to="/settings?tab=team" replace />} />
+          <Route path="/customers" element={<Navigate to="/settings?tab=customers" replace />} />
+          <Route path="/payments" element={<Navigate to="/settings?tab=payments" replace />} />
+          <Route path="/pricing" element={<Navigate to="/settings?tab=pricing" replace />} />
 
           {/* ----- Anything else ----- */}
           <Route path="*" element={<Navigate to="/" replace />} />

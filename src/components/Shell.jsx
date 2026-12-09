@@ -31,9 +31,19 @@ import {
 /* =============================================================================================
  *  1. THE SETTINGS TABS
  *  ---------------------------------------------------------------------------------------------
- *  Plan & billing, My group and Members & roles used to be three separate items in the sidebar.
- *  They are all "set this account up" screens rather than places you work, so they now live
- *  behind one Settings door with a tab each.
+ *  The set-up screens used to be a row each in the sidebar — four on the customer side, four on
+ *  the company side. None of them is a place you WORK; they are places you go once to set
+ *  something up and then rarely return to. That made the menu look like the app, when the app
+ *  is really the Library. They are tabs behind one Settings door now, on both sides.
+ *
+ *      CUSTOMER SIDE          COMPANY SIDE
+ *      Plan & billing         Customers
+ *      My group               Payments
+ *      Members & roles        Plans & pricing
+ *                             Users & roles
+ *
+ *  Nobody ever sees both lists: the company tabs sit behind universal-scope permissions that a
+ *  customer's role can never hold, and `!isStaff` keeps Plan & billing off your own staff.
  *
  *  This lives here, next to buildNav, because the menu and the Settings screen have to agree:
  *  the sidebar shows Settings only when there is at least one tab to show inside it, and the
@@ -44,6 +54,8 @@ export function settingsTabs({ isStaff, isGroupUser, can }) {
   const allow = typeof can === 'function' ? can : () => true;
   const tabs = [];
 
+  /* ----- The customer side ----- */
+
   /* Only a paying customer has a plan to look at — staff never do. */
   if (!isStaff && allow('billing')) {
     tabs.push({ key: 'billing', label: 'Plan & billing', icon: IconCard });
@@ -52,7 +64,25 @@ export function settingsTabs({ isStaff, isGroupUser, can }) {
   if (isGroupUser && allow('settings')) {
     tabs.push({ key: 'group', label: 'My group', icon: IconUsers });
   }
-  /* Same screen both sides of the wall, named for the side you are on. */
+
+  /* ----- The company side -----
+     Each one is its own permission, exactly as it was when they were three sidebar rows, so a
+     team member can be given Payments without being given Pricing. Nothing here is gated on
+     `isStaff`: these are universal-scope modules, and a customer's role cannot hold them. */
+  if (allow('customers')) {
+    tabs.push({ key: 'customers', label: 'Customers', icon: IconUsers });
+  }
+  if (allow('payments')) {
+    tabs.push({ key: 'payments', label: 'Payments', icon: IconCard });
+  }
+  if (allow('plans')) {
+    tabs.push({ key: 'pricing', label: 'Plans & pricing', icon: IconCap });
+  }
+
+  /* ----- Both sides ----- */
+
+  /* Same screen both sides of the wall, named for the side you are on. Last in the row on
+     purpose: it is the one you open least, whichever side you are on. */
   if (allow('team')) {
     tabs.push({ key: 'team', label: isGroupUser ? 'Members & roles' : 'Users & roles', icon: IconShield });
   }
@@ -87,11 +117,9 @@ export function buildNav(auth) {
 
   if (allow('library')) items.push({ to: '/library', label: 'Library', icon: IconBooks });
 
-  /* The company side. Each sits behind its own permission, so you can give somebody Payments
-     without giving them Pricing. A group account never sees any of them. */
-  if (allow('customers')) items.push({ to: '/customers', label: 'Customers', icon: IconUsers });
-  if (allow('payments')) items.push({ to: '/payments', label: 'Payments', icon: IconCard });
-  if (allow('plans')) items.push({ to: '/pricing', label: 'Plans & pricing', icon: IconCap });
+  /* Customers, Payments and Plans & pricing are deliberately NOT here any more. They are tabs
+     inside Settings — see settingsTabs above — which is why the company owner's menu is now the
+     same shape as everybody else's: Dashboard, Library, Settings. */
 
   /* One door for the set-up screens. Hidden entirely when there is nothing behind it, rather
      than opening onto an empty page. */

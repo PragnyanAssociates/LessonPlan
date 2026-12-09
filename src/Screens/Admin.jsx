@@ -4,9 +4,14 @@
  *  THE COMPANY SIDE. Three screens, one file, because they share their helpers and are only ever
  *  used by the same people.
  *
- *     /customers   who has signed up — individual users on one tab, schools on the other
- *     /payments    every order, paid or not
- *     /pricing     what you sell and what it costs
+ *     Customers    who has signed up — individual users on one tab, schools on the other
+ *     Payments     every order, paid or not
+ *     Pricing      what you sell and what it costs
+ *
+ *  All three are TABS INSIDE /settings now, not screens of their own — the same move that put
+ *  Plan & billing and My group behind one door on the customer side. Each still takes an
+ *  `embedded` prop, so it draws its own Shell when opened on its own and skips it when Settings
+ *  has already drawn one. Two Shells inside each other means two sidebars and two headers.
  *
  *  All three are universal-scope: your team only. A group owner never reaches them, and the
  *  backend refuses them even if somebody types the address. Each one also sits behind its own
@@ -21,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import Shell from '../components/Shell';
+import { PageFrame } from '../components/Shell';
 import api, { parseError } from '../api/client';
 import {
   StatTiles, IconLayers,
@@ -97,7 +102,7 @@ function SearchBox({ value, onChange, placeholder }) {
  *  they did not buy anything — their seat came from the group.
  * ============================================================================================= */
 
-function Customers() {
+function Customers({ embedded = false }) {
   const { can } = useAuth();
   const [tab, setTab] = useState('individuals');
   const [search, setSearch] = useState('');
@@ -132,7 +137,12 @@ function Customers() {
   const error = people.error || groups.error;
 
   return (
-    <Shell title="Customers" subtitle="Everybody who has signed up, and what they are on." titleIcon={IconUsers}>
+    <PageFrame
+      embedded={embedded}
+      title="Customers"
+      subtitle="Everybody who has signed up, and what they are on."
+      titleIcon={IconUsers}
+    >
       {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
 
       <PillTabs tabs={tabs} value={tab} onChange={setTab} className="mb-5" />
@@ -277,10 +287,10 @@ function Customers() {
 
       {!can('payments') && (
         <p className="mt-6 text-xs text-ink-400">
-          Payments are on their own screen, which your role does not include.
+          Payments are on their own tab, which your role does not include.
         </p>
       )}
-    </Shell>
+    </PageFrame>
   );
 }
 
@@ -288,7 +298,7 @@ function Customers() {
  *  3. PAYMENTS
  * ============================================================================================= */
 
-function Payments() {
+function Payments({ embedded = false }) {
   const [status, setStatus] = useState('');
   const orders = useFetch(`/api/admin/orders${status ? `?status=${status}` : ''}`, [status]);
   const rows = orders.data || [];
@@ -299,7 +309,12 @@ function Payments() {
     .reduce((sum, o) => sum + Number(o.amount || 0), 0);
 
   return (
-    <Shell title="Payments" subtitle="Every order, whether it went through or not." titleIcon={IconCard}>
+    <PageFrame
+      embedded={embedded}
+      title="Payments"
+      subtitle="Every order, whether it went through or not."
+      titleIcon={IconCard}
+    >
       {orders.error && <Alert tone="danger" className="mb-4">{orders.error}</Alert>}
 
       <StatTiles
@@ -355,7 +370,7 @@ function Payments() {
           </Table>
         </Card>
       )}
-    </Shell>
+    </PageFrame>
   );
 }
 
@@ -532,7 +547,7 @@ function CycleEditor({ cycle, onClose, onSaved }) {
   );
 }
 
-function Pricing() {
+function Pricing({ embedded = false }) {
   const { can } = useAuth();
   const toast = useToast();
   const { data, error, reload } = useFetch('/api/admin/plans');
@@ -601,7 +616,12 @@ function Pricing() {
   );
 
   return (
-    <Shell title="Plans & pricing" subtitle="What you sell, and what it costs." titleIcon={IconCap}>
+    <PageFrame
+      embedded={embedded}
+      title="Plans & pricing"
+      subtitle="What you sell, and what it costs."
+      titleIcon={IconCap}
+    >
       <ToastStack toast={toast} />
       {error && <Alert tone="danger" className="mb-4">{error}</Alert>}
 
@@ -694,7 +714,7 @@ function Pricing() {
           onSaved={(res) => { setEditingCycle(null); toast.ok(res.message); reload(); }}
         />
       )}
-    </Shell>
+    </PageFrame>
   );
 }
 
